@@ -130,6 +130,16 @@ async function main() {
   const cards = await window.eval('document.querySelectorAll(".page-card").length');
   check('griglia mostrata dopo il caricamento', gridHidden === false);
   check('2 schede pagina renderizzate', cards === 2, `cards=${cards}`);
+
+  const zoomGroupVisible = await window.eval('!document.getElementById("zoomGroup").hidden');
+  check('controlli zoom visibili dopo il caricamento', zoomGroupVisible === true);
+  const widthBefore = await window.eval(`document.querySelector('.page-thumb-wrap').style.width`);
+  await window.eval(`__app && window.document.getElementById('zoomInBtn').click()`);
+  await new Promise((r) => setTimeout(r, 300));
+  const zoomAfter = await window.eval('__app.state.zoom');
+  const widthAfter = await window.eval(`document.querySelector('.page-thumb-wrap').style.width`);
+  check('zoom + ingrandisce le anteprime', zoomAfter > 1 && widthAfter !== widthBefore,
+    `zoom=${zoomAfter}, prima=${widthBefore}, dopo=${widthAfter}`);
   if (cards === 0) {
     console.log('  DEBUG errori catturati finora:');
     errors.forEach((e) => console.log('   *', e.slice(0, 300)));

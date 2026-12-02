@@ -10,6 +10,7 @@ Web app full-stack per modificare file PDF: unire più documenti, riordinare, ru
 - **Eliminazione pagine** — rimuovi le pagine che non servono
 - **Testo libero** — scegli strumento Testo, clicca sulla pagina, scrivi con dimensione, colore e grassetto configurabili (doppio clic per rieditare)
 - **Immagini** — inserisci PNG/JPEG e ridimensionale trascinando l'angolino
+- **Zoom anteprime** — pulsanti − / + e "Adatta" in barra: ingrandisci le pagine per modificare con precisione; il livello viene ricordato nel browser
 - **Esportazione** — il PDF finale viene generato lato server ed è scaricabile subito
 
 ## Architettura

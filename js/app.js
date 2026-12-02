@@ -9,7 +9,38 @@ const state = {
   pendingImage: null,
   selectedAnnotation: null,
   busy: false,
+  zoom: 1,
 };
+
+const ZOOM_MIN = 0.4;
+const ZOOM_MAX = 4;
+const ZOOM_STEP = 1.25;
+const THUMB_BASE_WIDTH = 300;
+
+function loadSavedZoom() {
+  try {
+    const saved = Number(window.localStorage.getItem('pdfmaker.zoom'));
+    if (Number.isFinite(saved) && saved >= ZOOM_MIN && saved <= ZOOM_MAX) {
+      state.zoom = saved;
+    }
+  } catch (err) {
+    /* localStorage non disponibile: zoom predefinito */
+  }
+}
+
+function saveZoom() {
+  try {
+    window.localStorage.setItem('pdfmaker.zoom', String(state.zoom));
+  } catch (err) {
+    /* ignora */
+  }
+}
+
+function applyZoomLabel() {
+  if (els.zoomResetBtn) {
+    els.zoomResetBtn.textContent = `${Math.round(state.zoom * 100)}%`;
+  }
+}
 
 const toolsMeta = {
   select: { cls: 'tool-select', cursor: 'move' },
@@ -35,7 +66,15 @@ const els = {
   textCancel: document.getElementById('textCancel'),
   toast: document.getElementById('toast'),
   workspace: document.getElementById('workspace'),
+  zoomGroup: document.getElementById('zoomGroup'),
+  zoomOutBtn: document.getElementById('zoomOutBtn'),
+  zoomInBtn: document.getElementById('zoomInBtn'),
+  zoomResetBtn: document.getElementById('zoomResetBtn'),
+  zoomFitBtn: document.getElementById('zoomFitBtn'),
 };
+
+loadSavedZoom();
+applyZoomLabel();
 
 function showToast(message, isError) {
   els.toast.textContent = message;
@@ -110,6 +149,8 @@ async function handlePdfFiles(fileList) {
 
     els.dropzone.hidden = true;
     els.pagesGrid.hidden = false;
+    els.zoomGroup.hidden = false;
+    applyZoomLabel();
     updateToolUi();
     await renderAll();
     setStatus(`${state.layout.length} pagine · ${state.files.length} file`);
@@ -128,7 +169,10 @@ async function renderPageCard(entry, index) {
   const display = pdfPage.getViewport({ scale: 1, rotation });
   const aspect = display.height / display.width;
 
-  const cssWidth = Math.min(240, Math.max(150, 240 * (display.width / 700)));
+  const cssWidth = Math.min(
+    1600,
+    Math.max(140, THUMB_BASE_WIDTH * (display.width / 700) * state.zoom)
+  );
   const scale = cssWidth / display.width;
   const viewport = pdfPage.getViewport({ scale, rotation });
 
@@ -659,6 +703,30 @@ document.querySelectorAll('.btn.tool').forEach((btn) => {
 });
 
 els.addPdfBtn.addEventListener('click', () => els.pdfInput.click());
+
+function setZoom(next) {
+  const previous = state.zoom;
+  state.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number(next) || 1));
+  if (state.zoom === previous) return;
+  applyZoomLabel();
+  saveZoom();
+  if (state.files.length > 0) renderAll();
+}
+
+els.zoomInBtn.addEventListener('click', () => setZoom(state.zoom * ZOOM_STEP));
+els.zoomOutBtn.addEventListener('click', () => setZoom(state.zoom / ZOOM_STEP));
+els.zoomResetBtn.addEventListener('click', () => setZoom(1));
+els.zoomFitBtn.addEventListener('click', () => {
+  if (state.files.length === 0) return;
+  const available = Math.max(320, els.pagesGrid.clientWidth - 72);
+  const reference = state.layout[0] && state.files[state.layout[0].file];
+  if (!reference) return;
+  reference.pdfDoc.getPage(state.layout[0].page + 1).then((pdfPage) => {
+    const display = pdfPage.getViewport({ scale: 1, rotation: normalizeAngle(pdfPage.rotate) });
+    const fit = available / ((display.width / 700) * THUMB_BASE_WIDTH);
+    setZoom(fit);
+  }).catch((err) => console.error(err));
+});
 els.dropzoneBtn.addEventListener('click', () => els.pdfInput.click());
 els.pdfInput.addEventListener('change', () => {
   handlePdfFiles(els.pdfInput.files);

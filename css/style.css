@@ -64,6 +64,22 @@ body {
   flex: 1;
 }
 
+.zoom-group {
+  gap: 4px;
+}
+
+.icon-btn {
+  min-width: 38px;
+  padding: 6px 10px;
+  text-align: center;
+}
+
+.zoom-value {
+  min-width: 58px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
 .btn {
   background: var(--panel);
   color: var(--text);
