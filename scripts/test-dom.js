@@ -25,13 +25,20 @@ function buildDom() {
 
   dom.window.URL.createObjectURL = dom.window.URL.createObjectURL || (() => 'blob:fake');
   dom.window.URL.revokeObjectURL = dom.window.URL.revokeObjectURL || (() => {});
-  dom.window.HTMLCanvasElement.prototype.getContext = () => ({
+  const ctxStub = {
     fillRect() {},
     clearRect() {},
     drawImage() {},
     save() {},
     restore() {},
-  });
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    stroke() {},
+  };
+  dom.window.HTMLCanvasElement.prototype.getContext = () => ctxStub;
+  dom.window.HTMLCanvasElement.prototype.toDataURL = () =>
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkqPhfDwADsgF07mKd1wAAAABJRU5ErkJggg==';
 
   return { dom, errors };
 }
@@ -102,7 +109,7 @@ async function main() {
   window.PDFMakerCore = { buildPdf: async () => new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52]) };
 
   const appCode = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
-  window.eval(appCode + '\n;window.__app = { handlePdfFiles, setTool, rotateEntry, exportPdf, state };');
+  window.eval(appCode + '\n;window.__app = { handlePdfFiles, setTool, rotateEntry, duplicateEntry, exportPdf, state };');
   await new Promise((r) => setTimeout(r, 100));
 
   console.log('SIMULAZIONE DOM — flusso utente completo');
@@ -140,6 +147,58 @@ async function main() {
   const widthAfter = await window.eval(`document.querySelector('.page-thumb-wrap').style.width`);
   check('zoom + ingrandisce le anteprime', zoomAfter > 1 && widthAfter !== widthBefore,
     `zoom=${zoomAfter}, prima=${widthBefore}, dopo=${widthAfter}`);
+
+  await window.eval(`__app.setTool('redact')`);
+  await new Promise((r) => setTimeout(r, 200));
+  await window.eval(`(() => {
+    const overlay = document.querySelector('.page-overlay');
+    overlay.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 800 });
+    const rect = overlay.getBoundingClientRect();
+    const down = new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: rect.left + 20, clientY: rect.top + 20 });
+    overlay.dispatchEvent(down);
+    const move = new window.MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: rect.left + 120, clientY: rect.top + 80 });
+    document.dispatchEvent(move);
+    const up = new window.MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: rect.left + 120, clientY: rect.top + 80 });
+    document.dispatchEvent(up);
+  })()`);
+  await new Promise((r) => setTimeout(r, 200));
+  const redactCount = await window.eval(`__app.state.layout[0].annotations.filter(a => a.kind === 'redact').length`);
+  check('oscuramento disegnato con trascinamento', redactCount === 1, `redact=${redactCount}`);
+
+  await window.eval(`__app.setTool('signature')`);
+  await new Promise((r) => setTimeout(r, 100));
+  const sigModalOpen = await window.eval('!document.getElementById("sigModal").hidden');
+  check('modale firma si apre con lo strumento Firma', sigModalOpen === true);
+  await window.eval(`(() => {
+    const canvas = document.getElementById('sigCanvas');
+    canvas.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 10, clientY: 50 }));
+    canvas.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: 200, clientY: 60 }));
+    canvas.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+    document.getElementById('sigConfirm').click();
+  })()`);
+  await new Promise((r) => setTimeout(r, 100));
+  const pendingSig = await window.eval(`Boolean(__app.state.pendingSignature)`);
+  check('firma disegnata pronta per il posizionamento', pendingSig === true);
+
+  await window.eval(`(() => {
+    __app.state.tool = 'signature';
+    document.querySelector('.page-overlay').dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  })()`);
+  await new Promise((r) => setTimeout(r, 200));
+  const sigPlaced = await window.eval(`__app.state.layout[0].annotations.filter(a => a.kind === 'image' && a.image.startsWith('data:image/png')).length`);
+  check('firma posizionata sulla pagina come immagine', sigPlaced === 1, `sig=${sigPlaced}`);
+
+  await window.eval(`__app.duplicateEntry(0)`);
+  await new Promise((r) => setTimeout(r, 300));
+  const layoutAfterDup = await window.eval('__app.state.layout.length');
+  check('pagina duplicata (2 -> 3)', layoutAfterDup === 3, `layout=${layoutAfterDup}`);
+
+  const redactIdx = await window.eval(`__app.state.layout[0].annotations.findIndex(a => a.kind === 'redact')`);
+  await window.eval(`__app.state.selectedAnnotation = { page: 0, index: ${redactIdx} }`);
+  await window.eval(`window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))`);
+  await new Promise((r) => setTimeout(r, 200));
+  const redactAfterDelete = await window.eval(`__app.state.layout[0].annotations.filter(a => a.kind === 'redact').length`);
+  check('tasto Canc elimina l elemento selezionato', redactAfterDelete === 0, `redact=${redactAfterDelete}`);
   if (cards === 0) {
     console.log('  DEBUG errori catturati finora:');
     errors.forEach((e) => console.log('   *', e.slice(0, 300)));
@@ -169,13 +228,13 @@ async function main() {
   })()`);
   await new Promise((r) => setTimeout(r, 200));
 
-  const annotations = await window.eval(`JSON.stringify(__app.state.layout.map(e => e.annotations.length))`);
+  const annotations = await window.eval(`JSON.stringify(__app.state.layout.map(e => e.annotations.filter(a => a.kind === 'text').length))`);
   const modalClosed = window.document.getElementById('textModal').hidden;
-  check('annotazione di testo creata (1 sola, sulla prima pagina)', annotations === '[1,0]', annotations);
+  check('annotazione di testo creata (1 sola, sulla prima pagina)', annotations === '[1,0,0]', annotations);
   check('modale chiusa dopo Inserisci', modalClosed === true);
   const toolBack = await window.eval('__app.state.tool');
   check('strumento tornato su Sposta', toolBack === 'select', toolBack);
-  const annText = await window.eval('__app.state.layout[0].annotations[0].text');
+  const annText = await window.eval(`(__app.state.layout[0].annotations.find(a => a.kind === 'text') || {}).text`);
   check('contenuto annotazione = Ciao', annText === 'Ciao', annText);
 
   await window.eval(`__app.setTool('text')`);
@@ -203,7 +262,7 @@ async function main() {
   check('pulsante Inserisci abilitato con testo pieno', filledClick === false, String(filledClick));
   await window.eval(`document.getElementById('textCancel').click()`);
   await new Promise((r) => setTimeout(r, 100));
-  const annCountAfterCancel = await window.eval('__app.state.layout[0].annotations.length');
+  const annCountAfterCancel = await window.eval(`__app.state.layout[0].annotations.filter(a => a.kind === 'text').length`);
   check('Annulla non inserisce nulla', annCountAfterCancel === 1, String(annCountAfterCancel));
 
   window.eval(`__app.rotateEntry(0)`);

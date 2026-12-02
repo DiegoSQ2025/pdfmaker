@@ -11,6 +11,11 @@ Web app full-stack per modificare file PDF: unire più documenti, riordinare, ru
 - **Testo libero** — scegli strumento Testo, clicca sulla pagina, scrivi con dimensione, colore e grassetto configurabili (doppio clic per rieditare)
 - **Immagini** — inserisci PNG/JPEG e ridimensionale trascinando l'angolino
 - **Zoom anteprime** — pulsanti − / + e "Adatta" in barra: ingrandisci le pagine per modificare con precisione; il livello viene ricordato nel browser
+- **Modifica testo esistente** — doppio clic (o pulsante ✎) su un testo inserito per riscriverlo
+- **Oscura** — disegna rettangoli neri opachi sopra informazioni sensibili: nel PDF finale il contenuto è coperto in modo permanente (ispirato allo strumento "Oscura PDF" di Smallpdf)
+- **Firma** — disegna la firma a mano libera (mouse o touch) e posizionala sulla pagina
+- **Duplica pagina** — pulsante ⧉ su ogni pagina
+- **Elimina elementi** — seleziona testo/immagine/casella e premi Canc (o Backspace)
 - **Esportazione** — il PDF finale viene generato lato server ed è scaricabile subito
 
 ## Architettura

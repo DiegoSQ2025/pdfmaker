@@ -97,6 +97,11 @@ function validateSpec(spec) {
       if (typeof annotation.color !== 'undefined' && typeof annotation.color !== 'string') {
         throw new ValidationError(`Annotazione ${i}: colore non valido`);
       }
+    } else if (annotation.kind === 'redact') {
+      expectNumber(annotation.x, `annotations[${i}].x`, 0, 100000);
+      expectNumber(annotation.y, `annotations[${i}].y`, 0, 100000);
+      expectNumber(annotation.w, `annotations[${i}].w`, 1, 5000);
+      expectNumber(annotation.h, `annotations[${i}].h`, 1, 5000);
     } else if (annotation.kind === 'image') {
       expectNumber(annotation.x, `annotations[${i}].x`, 0, 100000);
       expectNumber(annotation.y, `annotations[${i}].y`, 0, 100000);

@@ -136,6 +136,25 @@
             rotate: degrees(rotation),
           });
         });
+      } else if (annotation.kind === 'redact') {
+        const c1r = toRawPoint({ x: annotation.x, y: annotation.y }, W, H, rotation);
+        const c2r = toRawPoint(
+          { x: annotation.x + Number(annotation.w || 0), y: annotation.y + Number(annotation.h || 0) },
+          W,
+          H,
+          rotation
+        );
+        const rx0 = Math.min(c1r.x, c2r.x);
+        const rx1 = Math.max(c1r.x, c2r.x);
+        const ry0 = Math.min(c1r.y, c2r.y);
+        const ry1 = Math.max(c1r.y, c2r.y);
+        page.drawRectangle({
+          x: rx0,
+          y: ry0,
+          width: rx1 - rx0,
+          height: ry1 - ry0,
+          color: rgb(0, 0, 0),
+        });
       } else if (annotation.kind === 'image' && annotation.image) {
         const img = await embedImage(out, annotation.image);
         const c1 = toRawPoint({ x: annotation.x, y: annotation.y }, W, H, rotation);

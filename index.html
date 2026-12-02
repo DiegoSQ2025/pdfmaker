@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" />
   <title>PDFMaker — Editor PDF</title>
-  <link rel="stylesheet" href="css/style.css?v=zoom1" />
+  <link rel="stylesheet" href="css/style.css?v=smallsig" />
 </head>
 <body>
   <header class="toolbar">
@@ -22,6 +22,8 @@
       <button class="btn tool active" data-tool="select" title="Sposta elementi">Sposta</button>
       <button class="btn tool" data-tool="text" title="Aggiungi testo">Testo</button>
       <button class="btn tool" data-tool="image" title="Aggiungi immagine">Immagine</button>
+      <button class="btn tool" data-tool="redact" title="Oscura con casella nera (ispirato a Smallpdf)">Oscura</button>
+      <button class="btn tool" data-tool="signature" title="Firma a mano libera">Firma</button>
     </div>
 
     <div class="toolbar-group zoom-group" role="group" aria-label="Zoom" id="zoomGroup" hidden>
@@ -84,13 +86,25 @@
     </div>
   </div>
 
+  <div id="sigModal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <h2>Firma</h2>
+      <canvas id="sigCanvas" class="sig-pad" width="600" height="180"></canvas>
+      <p class="sig-hint">Disegna la firma con il mouse (o il dito), poi Inserisci: la posizionerai cliccando sulla pagina.</p>
+      <div class="modal-actions">
+        <button id="sigClear" class="btn">Pulisci</button>
+        <button id="sigCancel" class="btn">Annulla</button>
+        <button id="sigConfirm" class="btn primary">Inserisci</button>
+      </div>
+    </div>
+  </div>
   <div id="toast" class="toast" hidden></div>
   <div id="diagnostics" hidden></div>
 
-  <script src="vendor/pdf.min.js?v=zoom1"></script>
-  <script src="vendor/pdf-lib.min.js?v=zoom1"></script>
-  <script src="shared/export-core.js?v=zoom1"></script>
-  <script src="js/app.js?v=zoom1"></script>
+  <script src="vendor/pdf.min.js?v=smallsig"></script>
+  <script src="vendor/pdf-lib.min.js?v=smallsig"></script>
+  <script src="shared/export-core.js?v=smallsig"></script>
+  <script src="js/app.js?v=smallsig"></script>
   <script>
     window.addEventListener('DOMContentLoaded', function () {
       if (typeof pdfjsLib === 'undefined' || typeof PDFLib === 'undefined') {

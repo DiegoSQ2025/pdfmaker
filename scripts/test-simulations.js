@@ -143,6 +143,7 @@ async function regressionValidFlow(sampleBytes) {
     annotations: [
       { kind: 'text', page: 0, x: 50.5, y: 30.25, size: 18, color: '#db1b26', bold: true, text: 'Validazione sicurezza\nCittà à è ò' },
       { kind: 'image', page: 1, x: 100, y: 100, w: 80.5, h: 60.25, image: PNG_1X1 },
+      { kind: 'redact', page: 2, x: 40.25, y: 60.5, w: 200.75, h: 50.5 },
     ],
   });
 }

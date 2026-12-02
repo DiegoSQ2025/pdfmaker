@@ -10,6 +10,8 @@ const state = {
   selectedAnnotation: null,
   busy: false,
   zoom: 1,
+  lastEditTap: null,
+  pendingSignature: null,
 };
 
 const ZOOM_MIN = 0.4;
@@ -46,6 +48,8 @@ const toolsMeta = {
   select: { cls: 'tool-select', cursor: 'move' },
   text: { cls: 'tool-text', cursor: 'text' },
   image: { cls: 'tool-image', cursor: 'copy' },
+  redact: { cls: 'tool-redact', cursor: 'crosshair' },
+  signature: { cls: 'tool-signature', cursor: 'crosshair' },
 };
 
 const els = {
@@ -71,6 +75,11 @@ const els = {
   zoomInBtn: document.getElementById('zoomInBtn'),
   zoomResetBtn: document.getElementById('zoomResetBtn'),
   zoomFitBtn: document.getElementById('zoomFitBtn'),
+  sigModal: document.getElementById('sigModal'),
+  sigCanvas: document.getElementById('sigCanvas'),
+  sigClear: document.getElementById('sigClear'),
+  sigCancel: document.getElementById('sigCancel'),
+  sigConfirm: document.getElementById('sigConfirm'),
 };
 
 loadSavedZoom();
@@ -195,6 +204,9 @@ async function renderPageCard(entry, index) {
   overlay.className = 'page-overlay';
   overlay.title = 'Clicca per posizionare';
   overlay.addEventListener('click', (event) => handlePlacementClick(event, index, scale));
+  overlay.addEventListener('mousedown', (event) => {
+    if (state.tool === 'redact') startRedactDraw(event, overlay, index, scale);
+  });
   thumbWrap.appendChild(overlay);
 
   entry.annotations.forEach((annotation, annotationIndex) => {
@@ -232,6 +244,13 @@ async function renderPageCard(entry, index) {
   rotateBtn.title = 'Ruota di 90°';
   rotateBtn.addEventListener('click', () => rotateEntry(index));
   actions.appendChild(rotateBtn);
+
+  const duplicateBtn = document.createElement('button');
+  duplicateBtn.className = 'icon-btn';
+  duplicateBtn.textContent = '⧉';
+  duplicateBtn.title = 'Duplica pagina';
+  duplicateBtn.addEventListener('click', () => duplicateEntry(index));
+  actions.appendChild(duplicateBtn);
 
   const deleteBtn = document.createElement('button');
   deleteBtn.className = 'icon-btn danger';
@@ -325,7 +344,9 @@ function buildAnnotationElement(annotation, annotationIndex, pageIndex, scale) {
   } else {
     element.style.width = `${annotation.w * scale}px`;
     element.style.height = `${annotation.h * scale}px`;
-    if (/^data:image\/(png|jpeg);base64,/.test(annotation.image)) {
+    if (annotation.kind === 'redact') {
+      element.classList.add('annotation-redact');
+    } else if (/^data:image\/(png|jpeg);base64,/.test(annotation.image)) {
       const img = document.createElement('img');
       img.src = annotation.image;
       element.appendChild(img);
@@ -348,6 +369,19 @@ function buildAnnotationElement(annotation, annotationIndex, pageIndex, scale) {
       handle.style.cursor = 'nwse-resize';
       handle.addEventListener('mousedown', (event) => startResize(event, pageIndex, annotationIndex, scale));
       element.appendChild(handle);
+
+      if (annotation.kind === 'text') {
+        const editBtn = document.createElement('div');
+        editBtn.className = 'edit-handle';
+        editBtn.title = 'Modifica testo (oppure doppio clic)';
+        editBtn.textContent = '\u270e';
+        editBtn.addEventListener('mousedown', (event) => event.stopPropagation());
+        editBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          openTextEditor(pageIndex, annotationIndex);
+        });
+        element.appendChild(editBtn);
+      }
     }
   }
 
@@ -356,34 +390,91 @@ function buildAnnotationElement(annotation, annotationIndex, pageIndex, scale) {
     startAnnotationDrag(event, pageIndex, annotationIndex, scale));
 
   element.addEventListener('dblclick', () => {
-    const pageEntry = state.layout[pageIndex];
-    const annotationEntry = pageEntry.annotations[annotationIndex];
-    if (annotationEntry && annotationEntry.kind === 'text') {
-      openTextModal({
-        initialText: annotationEntry.text,
-        initialSize: annotationEntry.size,
-        initialColor: annotationEntry.color,
-        initialBold: annotationEntry.bold,
-        onConfirm(text, size, color, bold) {
-          if (text) {
-            annotationEntry.text = text;
-            annotationEntry.size = size;
-            annotationEntry.color = color;
-            annotationEntry.bold = bold;
-            renderAll();
-          }
-        },
-      });
-    }
+    openTextEditor(pageIndex, annotationIndex);
   });
 
   return element;
+}
+
+function startRedactDraw(event, overlay, pageIndex, scale) {
+  event.preventDefault();
+  event.stopPropagation();
+  const rect = overlay.getBoundingClientRect();
+  const startX = Math.min(Math.max(event.clientX - rect.left, 0), rect.width);
+  const startY = Math.min(Math.max(event.clientY - rect.top, 0), rect.height);
+
+  const draft = document.createElement('div');
+  draft.className = 'redact-draft';
+  draft.style.left = `${startX}px`;
+  draft.style.top = `${startY}px`;
+  draft.style.width = '0px';
+  draft.style.height = '0px';
+  overlay.appendChild(draft);
+
+  function onMove(moveEvent) {
+    const currentX = Math.min(Math.max(moveEvent.clientX - rect.left, 0), rect.width);
+    const currentY = Math.min(Math.max(moveEvent.clientY - rect.top, 0), rect.height);
+    draft.style.left = `${Math.min(startX, currentX)}px`;
+    draft.style.top = `${Math.min(startY, currentY)}px`;
+    draft.style.width = `${Math.abs(currentX - startX)}px`;
+    draft.style.height = `${Math.abs(currentY - startY)}px`;
+  }
+
+  function onUp(upEvent) {
+    document.removeEventListener('mousemove', onMove);
+    document.removeEventListener('mouseup', onUp);
+    draft.remove();
+    const endX = Math.min(Math.max(upEvent.clientX - rect.left, 0), rect.width);
+    const endY = Math.min(Math.max(upEvent.clientY - rect.top, 0), rect.height);
+    const x = Math.min(startX, endX) / scale;
+    const y = Math.min(startY, endY) / scale;
+    const w = Math.abs(endX - startX) / scale;
+    const h = Math.abs(endY - startY) / scale;
+    if (w < 4 || h < 4) return;
+    state.layout[pageIndex].annotations.push({ kind: 'redact', x, y, w, h });
+    renderAll();
+    showToast('Casella di oscuramento creata: copre il contenuto nel PDF finale');
+  }
+
+  document.addEventListener('mousemove', onMove);
+  document.addEventListener('mouseup', onUp);
+}
+
+function openTextEditor(pageIndex, annotationIndex) {
+  const pageEntry = state.layout[pageIndex];
+  const annotationEntry = pageEntry && pageEntry.annotations[annotationIndex];
+  if (!annotationEntry || annotationEntry.kind !== 'text') return;
+  openTextModal({
+    initialText: annotationEntry.text,
+    initialSize: annotationEntry.size,
+    initialColor: annotationEntry.color,
+    initialBold: annotationEntry.bold,
+    onConfirm(text, size, color, bold) {
+      if (text) {
+        annotationEntry.text = text;
+        annotationEntry.size = size;
+        annotationEntry.color = color;
+        annotationEntry.bold = bold;
+        renderAll();
+      }
+    },
+  });
 }
 
 function startAnnotationDrag(event, pageIndex, annotationIndex, scale) {
   event.preventDefault();
   event.stopPropagation();
   if (state.tool !== 'select') return;
+
+  const now = Date.now();
+  const lastTap = state.lastEditTap;
+  if (lastTap && lastTap.page === pageIndex && lastTap.index === annotationIndex
+    && now - lastTap.time < 450) {
+    state.lastEditTap = null;
+    openTextEditor(pageIndex, annotationIndex);
+    return;
+  }
+  state.lastEditTap = { page: pageIndex, index: annotationIndex, time: now };
 
   selectAnnotation(pageIndex, annotationIndex);
 
@@ -452,7 +543,7 @@ function selectAnnotation(pageIndex, annotationIndex) {
 
 function handlePlacementClick(event, pageIndex, scale) {
   event.preventDefault();
-  if (state.tool === 'select') return;
+  if (state.tool === 'select' || state.tool === 'redact') return;
   if (state.tool === 'image' && !state.pendingImage) {
     showToast('Scegli prima un\'immagine cliccando su "Immagine"', true);
     return;
@@ -496,6 +587,25 @@ function handlePlacementClick(event, pageIndex, scale) {
     state.pendingImage = null;
     setTool('select');
     renderAll();
+  } else if (state.tool === 'signature') {
+    if (!state.pendingSignature) {
+      openSignatureModal();
+      return;
+    }
+    const w = 160;
+    const h = w * (state.pendingSignature.height / state.pendingSignature.width);
+    state.layout[pageIndex].annotations.push({
+      kind: 'image',
+      x,
+      y,
+      w,
+      h,
+      image: state.pendingSignature.dataUrl,
+    });
+    state.pendingSignature = null;
+    setTool('select');
+    renderAll();
+    showToast('Firma inserita: trascinala e ridimensionala come serve');
   }
 }
 
@@ -546,6 +656,19 @@ function openTextModal(options) {
 
   els.textConfirm.addEventListener('click', onConfirm);
   els.textCancel.addEventListener('click', onCancel);
+}
+
+function duplicateEntry(index) {
+  const entry = state.layout[index];
+  if (!entry) return;
+  state.layout.splice(index + 1, 0, {
+    file: entry.file,
+    page: entry.page,
+    rot: entry.rot,
+    annotations: [],
+  });
+  renderAll();
+  setStatus(`${state.layout.length} pagine · ${state.files.length} file`);
 }
 
 function rotateEntry(index) {
@@ -602,6 +725,7 @@ function deleteEntry(index) {
 function resetWorkspace() {
   state.files = [];
   state.layout = [];
+  state.lastEditTap = null;
   state.selectedAnnotation = null;
   state.pendingImage = null;
   els.dropzone.hidden = false;
@@ -613,6 +737,9 @@ function setTool(tool) {
   state.tool = tool;
   if (tool === 'image' && !state.pendingImage) {
     els.imageInput.click();
+  }
+  if (tool === 'signature' && !state.pendingSignature) {
+    openSignatureModal();
   }
   updateToolUi();
   renderAll();
@@ -713,6 +840,101 @@ function setZoom(next) {
   if (state.files.length > 0) renderAll();
 }
 
+function openSignatureModal() {
+  const modal = els.sigModal;
+  const canvas = els.sigCanvas;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#111';
+  modal.hidden = false;
+
+  let drawing = false;
+  let hasInk = false;
+
+  function pointerPos(event) {
+    const rect = canvas.getBoundingClientRect();
+    const source = event.touches ? event.touches[0] : event;
+    return {
+      x: ((source.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((source.clientY - rect.top) / rect.height) * canvas.height,
+    };
+  }
+
+  function startDraw(event) {
+    event.preventDefault();
+    drawing = true;
+    hasInk = true;
+    const p = pointerPos(event);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+  }
+
+  function moveDraw(event) {
+    if (!drawing) return;
+    event.preventDefault();
+    const p = pointerPos(event);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  }
+
+  function endDraw() {
+    drawing = false;
+  }
+
+  function cleanup() {
+    modal.hidden = true;
+    canvas.removeEventListener('mousedown', startDraw);
+    canvas.removeEventListener('mousemove', moveDraw);
+    canvas.removeEventListener('mouseup', endDraw);
+    canvas.removeEventListener('mouseleave', endDraw);
+    canvas.removeEventListener('touchstart', startDraw);
+    canvas.removeEventListener('touchmove', moveDraw);
+    canvas.removeEventListener('touchend', endDraw);
+    els.sigClear.removeEventListener('click', onClear);
+    els.sigCancel.removeEventListener('click', onCancel);
+    els.sigConfirm.removeEventListener('click', onConfirm);
+  }
+
+  function onClear() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    hasInk = false;
+  }
+
+  function onCancel() {
+    cleanup();
+    setTool('select');
+  }
+
+  function onConfirm() {
+    if (!hasInk) {
+      showToast('Disegna prima la firma nello spazio bianco', true);
+      return;
+    }
+    state.pendingSignature = {
+      dataUrl: canvas.toDataURL('image/png'),
+      width: canvas.width,
+      height: canvas.height,
+    };
+    cleanup();
+    setTool('signature');
+    showToast('Ora clicca sulla pagina dove vuoi la firma');
+  }
+
+  canvas.addEventListener('mousedown', startDraw);
+  canvas.addEventListener('mousemove', moveDraw);
+  canvas.addEventListener('mouseup', endDraw);
+  canvas.addEventListener('mouseleave', endDraw);
+  canvas.addEventListener('touchstart', startDraw, { passive: false });
+  canvas.addEventListener('touchmove', moveDraw, { passive: false });
+  canvas.addEventListener('touchend', endDraw);
+  els.sigClear.addEventListener('click', onClear);
+  els.sigCancel.addEventListener('click', onCancel);
+  els.sigConfirm.addEventListener('click', onConfirm);
+}
+
 els.zoomInBtn.addEventListener('click', () => setZoom(state.zoom * ZOOM_STEP));
 els.zoomOutBtn.addEventListener('click', () => setZoom(state.zoom / ZOOM_STEP));
 els.zoomResetBtn.addEventListener('click', () => setZoom(1));
@@ -755,6 +977,23 @@ els.imageInput.addEventListener('change', async () => {
 });
 
 els.exportBtn.addEventListener('click', exportPdf);
+
+window.addEventListener('keydown', (event) => {
+  if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+  const target = event.target;
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
+    || target.tagName === 'SELECT' || target.isContentEditable)) return;
+  if (!state.selectedAnnotation) return;
+  const { page, index } = state.selectedAnnotation;
+  const annotations = state.layout[page] && state.layout[page].annotations;
+  if (!annotations || !annotations[index]) return;
+  annotations.splice(index, 1);
+  state.selectedAnnotation = null;
+  renderAll();
+  showToast('Elemento eliminato');
+  event.preventDefault();
+});
+
 
 ['dragover', 'dragenter'].forEach((type) => {
   window.addEventListener(type, (event) => {
