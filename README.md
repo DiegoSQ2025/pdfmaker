@@ -1,6 +1,6 @@
 # PDFMaker
 
-Editor PDF che gira nel browser: unire, dividere, riordinare, ruotare ed eliminare pagine, aggiungere testo, immagini, firma, numeri di pagina e filigrana, oscurare dati sensibili. **I file non lasciano mai il tuo computer**: l'elaborazione è fatta dal browser con pdf-lib e PDF.js.
+Editor PDF che gira nel browser: unire, dividere, riordinare, ruotare ed eliminare pagine, modificare il testo già presente, aggiungere testo, immagini, firma, numeri di pagina e filigrana, oscurare dati sensibili. **I file non lasciano mai il tuo computer**: l'elaborazione è fatta dal browser con pdf-lib e PDF.js.
 
 ## Funzionalità
 
@@ -83,3 +83,11 @@ Verifica di stato.
   - `pageNumbers` (opzionale): `{ position, format, start, size, margin, color }` con `format` che usa `{n}` e `{N}`
 
 Risposta: il PDF generato.
+
+## Modifica del testo esistente
+
+Strumento **Modifica**: clicca su una riga di testo del PDF, cambia il testo e premi *Applica*. La riga originale viene coperta e al suo posto viene scritto il nuovo testo (Helvetica; dimensione e colore sono letti dalla pagina).
+
+- Con **"Elimina davvero il testo originale"** attivo (predefinito) la pagina viene appiattita in immagine: il vecchio valore non è più copiabile, ma il resto di quella pagina non è più testo selezionabile.
+- Senza, il vecchio testo resta nel file, solo nascosto: va bene per correzioni non sensibili.
+- Non funziona su scansioni (non c'è testo) né su testo ruotato rispetto alla pagina.

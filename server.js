@@ -132,6 +132,19 @@ function validateSpec(spec) {
       if (typeof annotation.color !== 'undefined' && typeof annotation.color !== 'string') {
         throw new ValidationError(`Annotazione ${i}: colore non valido`);
       }
+    } else if (annotation.kind === 'cover') {
+      if (annotation.remove && !spec.pages[annotation.page].flatten) {
+        throw new ValidationError(
+          `Annotazione ${i}: eliminare il testo originale richiede la pagina appiattita (pages[].flatten)`
+        );
+      }
+      expectNumber(annotation.x, `annotations[${i}].x`, 0, 100000);
+      expectNumber(annotation.y, `annotations[${i}].y`, 0, 100000);
+      expectNumber(annotation.w, `annotations[${i}].w`, 1, 5000);
+      expectNumber(annotation.h, `annotations[${i}].h`, 1, 5000);
+      if (typeof annotation.color !== 'undefined' && typeof annotation.color !== 'string') {
+        throw new ValidationError(`Annotazione ${i}: colore non valido`);
+      }
     } else if (annotation.kind === 'redact') {
       // Una casella nera sopra il testo non lo elimina: l'oscuramento è accettato
       // solo se la pagina arriva già appiattita (immagine con le caselle impresse).

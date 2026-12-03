@@ -16,6 +16,7 @@ const state = {
   observer: null,
   pageNumbers: null,
   watermark: null,
+  lineCache: new Map(),
 };
 
 const ZOOM_MIN = 0.4;
@@ -23,7 +24,7 @@ const ZOOM_MAX = 4;
 const ZOOM_STEP = 1.25;
 const THUMB_BASE_WIDTH = 300;
 const MAX_CANVAS_PIXELS = 16e6;
-const TOOL_CLASSES = ['tool-select', 'tool-text', 'tool-image', 'tool-redact', 'tool-signature'];
+const TOOL_CLASSES = ['tool-select', 'tool-text', 'tool-image', 'tool-redact', 'tool-signature', 'tool-edit'];
 
 function loadSavedZoom() {
   try {
@@ -53,6 +54,7 @@ function applyZoomLabel() {
 const toolsMeta = {
   select: { cls: 'tool-select', cursor: 'move' },
   text: { cls: 'tool-text', cursor: 'text' },
+  edit: { cls: 'tool-edit', cursor: 'text' },
   image: { cls: 'tool-image', cursor: 'copy' },
   redact: { cls: 'tool-redact', cursor: 'crosshair' },
   signature: { cls: 'tool-signature', cursor: 'crosshair' },
@@ -74,6 +76,10 @@ const els = {
   textSize: byId('textSize'),
   textColor: byId('textColor'),
   textBold: byId('textBold'),
+  textTitle: byId('textTitle'),
+  textRemoveRow: byId('textRemoveRow'),
+  textRemoveOrig: byId('textRemoveOrig'),
+  textRemoveNote: byId('textRemoveNote'),
   textConfirm: byId('textConfirm'),
   textCancel: byId('textCancel'),
   toast: byId('toast'),
@@ -407,6 +413,10 @@ async function renderPageCard(entry, index) {
   overlay.addEventListener('mousedown', (event) => {
     if (state.tool === 'redact') startRedactDraw(event, overlay, index, scale);
   });
+  overlay.addEventListener('mousemove', (event) => {
+    if (state.tool === 'edit') showEditHover(event, overlay, index, scale);
+  });
+  overlay.addEventListener('mouseleave', () => hideEditHover(overlay));
   thumbWrap.appendChild(overlay);
   fillOverlay(overlay, index, scale);
   buildPreviewOverlays(overlay, index, scale, display.width, display.height);
@@ -599,6 +609,9 @@ function buildAnnotationElement(annotation, annotationIndex, pageIndex, scale) {
     element.style.height = `${annotation.h * scale}px`;
     if (annotation.kind === 'redact') {
       element.classList.add('annotation-redact');
+    } else if (annotation.kind === 'cover') {
+      element.classList.add('annotation-cover');
+      element.style.background = /^#[0-9a-f]{6}$/i.test(annotation.color) ? annotation.color : '#ffffff';
     } else if (/^data:image\/(png|jpeg);base64,/.test(annotation.image)) {
       const img = document.createElement('img');
       img.src = annotation.image;
@@ -794,6 +807,10 @@ function handlePlacementClick(event, pageIndex, scale) {
     return;
   }
   if (state.tool === 'redact') return;
+  if (state.tool === 'edit') {
+    handleEditClick(event, pageIndex, scale);
+    return;
+  }
   if (state.tool === 'image' && !state.pendingImage) {
     showToast('Scegli prima un\'immagine cliccando su "Immagine"', true);
     return;
@@ -844,6 +861,11 @@ function handlePlacementClick(event, pageIndex, scale) {
 function openTextModal(options) {
   const modal = els.textModal;
   modal.hidden = false;
+  els.textTitle.textContent = options.title || 'Aggiungi testo';
+  els.textRemoveRow.hidden = !options.showRemove;
+  els.textRemoveNote.hidden = !options.showRemove;
+  els.textRemoveOrig.checked = options.initialRemove !== false;
+  els.textConfirm.textContent = options.confirmLabel || 'Inserisci';
   if (options.initialText !== undefined) {
     els.textValue.value = options.initialText;
     els.textSize.value = options.initialSize;
@@ -877,9 +899,10 @@ function openTextModal(options) {
     const size = Math.min(96, Math.max(6, Number(els.textSize.value) || 18));
     const color = els.textColor.value;
     const bold = els.textBold.checked;
+    const remove = els.textRemoveOrig.checked;
     cleanup();
-    options.onConfirm(text, size, color, bold);
-    showToast('Testo inserito: trascinalo per posizionarlo meglio');
+    options.onConfirm(text, size, color, bold, remove);
+    showToast(options.toast || 'Testo inserito: trascinalo per posizionarlo meglio');
   }
 
   function onCancel() {
@@ -888,6 +911,206 @@ function openTextModal(options) {
 
   els.textConfirm.addEventListener('click', onConfirm);
   els.textCancel.addEventListener('click', onCancel);
+}
+
+/* ---------- Modifica del testo già presente ---------- */
+
+const EDIT_COLORS = ['#111111', '#ffffff', '#db1b26', '#218c21', '#1a38bf'];
+
+function hexToRgb(hex) {
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+}
+
+function rgbToHex(rgb) {
+  return `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function colorDistance(a, b) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+// Righe di testo della pagina nello spazio di visualizzazione (punti, y verso il basso).
+async function getPageLines(pageIndex) {
+  const entry = state.layout[pageIndex];
+  const rotation = normalizeAngle(entry.rot);
+  const key = `${entry.file}:${entry.page}:${rotation}`;
+  if (state.lineCache.has(key)) return state.lineCache.get(key);
+  const pdfPage = await state.files[entry.file].pdfDoc.getPage(entry.page + 1);
+  const viewport = pdfPage.getViewport({ scale: 1, rotation });
+  const content = await pdfPage.getTextContent();
+  const items = [];
+  content.items.forEach((item) => {
+    if (!item.str || !item.transform) return;
+    const t = pdfjsLib.Util.transform(viewport.transform, item.transform);
+    const size = Math.hypot(t[2], t[3]);
+    const dir = Math.hypot(t[0], t[1]);
+    if (!size || !dir || !item.str.trim()) return;
+    const upright = Math.abs(t[1]) < 0.05 * dir && t[0] > 0;
+    items.push({
+      str: item.str, x: t[4], base: t[5], w: item.width * viewport.scale, size, upright,
+    });
+  });
+  items.sort((a, b) => (a.base - b.base) || (a.x - b.x));
+  const lines = [];
+  items.forEach((item) => {
+    const home = item.upright && lines.find((line) => line.upright
+      && Math.abs(line.base - item.base) < item.size * 0.35
+      && item.x >= line.right - item.size * 0.3
+      && item.x - line.right < item.size * 1.2);
+    if (home) {
+      const gap = item.x - home.right;
+      const needSpace = gap > item.size * 0.15 && !home.text.endsWith(' ') && !item.str.startsWith(' ');
+      home.text += (needSpace ? ' ' : '') + item.str;
+      home.right = item.x + item.w;
+      home.size = Math.max(home.size, item.size);
+    } else {
+      lines.push({
+        text: item.str, x: item.x, base: item.base, right: item.x + item.w,
+        size: item.size, upright: item.upright,
+      });
+    }
+  });
+  lines.forEach((line) => { line.text = line.text.replace(/\s+$/, ''); });
+  state.lineCache.set(key, lines);
+  return lines;
+}
+
+function lineBox(line) {
+  return {
+    x: line.x - 1,
+    y: line.base - line.size * 0.92,
+    w: line.right - line.x + 2,
+    h: line.size * 1.22,
+  };
+}
+
+function findLineAt(lines, x, y) {
+  let best = null;
+  let bestArea = Infinity;
+  lines.forEach((line) => {
+    const box = lineBox(line);
+    if (x >= box.x - 2 && x <= box.x + box.w + 2 && y >= box.y && y <= box.y + box.h) {
+      const area = box.w * box.h;
+      if (area < bestArea) { best = line; bestArea = area; }
+    }
+  });
+  return best;
+}
+
+function pointInOverlay(event, overlay, scale) {
+  const rect = overlay.getBoundingClientRect();
+  return { x: (event.clientX - rect.left) / scale, y: (event.clientY - rect.top) / scale, rect };
+}
+
+function hideEditHover(overlay) {
+  const hover = overlay.querySelector('.edit-hover');
+  if (hover) hover.remove();
+}
+
+async function showEditHover(event, overlay, pageIndex, scale) {
+  const point = pointInOverlay(event, overlay, scale);
+  let lines;
+  try { lines = await getPageLines(pageIndex); } catch (err) { return; }
+  if (state.tool !== 'edit') return;
+  const line = findLineAt(lines, point.x, point.y);
+  let hover = overlay.querySelector('.edit-hover');
+  if (!line || !line.upright) {
+    if (hover) hover.remove();
+    return;
+  }
+  if (!hover) {
+    hover = document.createElement('div');
+    hover.className = 'edit-hover';
+    overlay.appendChild(hover);
+  }
+  const box = lineBox(line);
+  hover.style.left = `${box.x * scale}px`;
+  hover.style.top = `${box.y * scale}px`;
+  hover.style.width = `${box.w * scale}px`;
+  hover.style.height = `${box.h * scale}px`;
+}
+
+// Sfondo e colore del testo letti dalla pagina già disegnata.
+function sampleLineColors(overlay, scale, box) {
+  const result = { bg: '#ffffff', text: '#111111' };
+  const canvas = overlay.parentElement.querySelector('canvas');
+  if (!canvas || !canvas.width || !canvas.height) return result;
+  try {
+    const pageWidthPt = overlay.getBoundingClientRect().width / scale;
+    const k = canvas.width / pageWidthPt;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const cx = (v) => Math.min(canvas.width - 1, Math.max(0, Math.round(v * k)));
+    const cy = (v) => Math.min(canvas.height - 1, Math.max(0, Math.round(v * k)));
+    const probe = (x, y) => Array.from(ctx.getImageData(cx(x), cy(y), 1, 1).data.slice(0, 3));
+    const bg = probe(box.x - 2, box.y + box.h / 2);
+    result.bg = rgbToHex(bg);
+    const x0 = cx(box.x);
+    const y0 = cy(box.y);
+    const w = Math.max(1, cx(box.x + box.w) - x0);
+    const h = Math.max(1, cy(box.y + box.h) - y0);
+    const data = ctx.getImageData(x0, y0, w, h).data;
+    let far = null;
+    let farDist = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const d = colorDistance([data[i], data[i + 1], data[i + 2]], bg);
+      if (d > farDist) { farDist = d; far = [data[i], data[i + 1], data[i + 2]]; }
+    }
+    if (far && farDist > 80) {
+      result.text = EDIT_COLORS.reduce((best, c) => (
+        colorDistance(hexToRgb(c), far) < colorDistance(hexToRgb(best), far) ? c : best
+      ), EDIT_COLORS[0]);
+    }
+  } catch (err) {
+    /* campionamento non disponibile: sfondo bianco, testo nero */
+  }
+  return result;
+}
+
+async function handleEditClick(event, pageIndex, scale) {
+  const overlay = event.currentTarget;
+  const point = pointInOverlay(event, overlay, scale);
+  let lines;
+  try {
+    lines = await getPageLines(pageIndex);
+  } catch (err) {
+    showToast('Non riesco a leggere il testo di questa pagina', true);
+    return;
+  }
+  const line = findLineAt(lines, point.x, point.y);
+  if (!line) {
+    showToast('Qui non c\'è testo modificabile: clicca su una riga di testo del PDF (se è una scansione, il testo non esiste: usa "Testo")', true);
+    return;
+  }
+  if (!line.upright) {
+    showToast('Questo testo è ruotato: ruota la pagina in modo che sia orizzontale e riprova', true);
+    return;
+  }
+  hideEditHover(overlay);
+  const box = lineBox(line);
+  const colors = sampleLineColors(overlay, scale, box);
+  const size = Math.min(96, Math.max(6, Math.round(line.size * 2) / 2));
+  const entry = state.layout[pageIndex];
+  openTextModal({
+    title: 'Modifica testo del PDF',
+    confirmLabel: 'Applica',
+    showRemove: true,
+    initialRemove: true,
+    initialText: line.text,
+    initialSize: size,
+    initialColor: colors.text,
+    initialBold: false,
+    toast: 'Testo modificato',
+    onConfirm(text, newSize, color, bold, remove) {
+      entry.annotations.push({
+        kind: 'cover', x: box.x, y: box.y, w: box.w, h: box.h, color: colors.bg, remove,
+      });
+      entry.annotations.push({
+        kind: 'text', text, x: line.x, y: line.base - newSize * 0.85, size: newSize, color, bold,
+      });
+      setTool('select');
+      refreshOverlay(pageIndex);
+    },
+  });
 }
 
 /* ---------- Pagine: duplica, ruota, elimina ---------- */
@@ -986,6 +1209,7 @@ function resetWorkspace() {
   state.lastEditTap = null;
   state.selectedAnnotation = null;
   state.pendingImage = null;
+  state.lineCache.clear();
   els.dropzone.hidden = false;
   els.pagesGrid.hidden = true;
   els.docGroup.hidden = true;
@@ -1035,6 +1259,10 @@ function buildSpec(indices) {
 
 // Oscuramento reale: la pagina viene resa come immagine con le caselle nere
 // impresse. Nel file finale il testo sotto le caselle non esiste più.
+function needsFlatten(entry) {
+  return entry.annotations.some((a) => a.kind === 'redact' || (a.kind === 'cover' && a.remove));
+}
+
 async function flattenPage(entry) {
   const pdfPage = await state.files[entry.file].pdfDoc.getPage(entry.page + 1);
   const rotation = normalizeAngle(entry.rot);
@@ -1048,6 +1276,16 @@ async function flattenPage(entry) {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   await pdfPage.render({ canvasContext: ctx, viewport }).promise;
+  ctx.fillStyle = '#000000';
+  entry.annotations.filter((a) => a.kind === 'cover').forEach((a) => {
+    ctx.fillStyle = /^#[0-9a-f]{6}$/i.test(a.color) ? a.color : '#ffffff';
+    ctx.fillRect(
+      Math.floor(a.x * scale),
+      Math.floor(a.y * scale),
+      Math.ceil(a.w * scale) + 1,
+      Math.ceil(a.h * scale) + 1
+    );
+  });
   ctx.fillStyle = '#000000';
   entry.annotations.filter((a) => a.kind === 'redact').forEach((a) => {
     ctx.fillRect(
@@ -1064,7 +1302,7 @@ async function generatePdfBytes(indices) {
   const spec = buildSpec(indices);
   for (let i = 0; i < indices.length; i += 1) {
     const entry = state.layout[indices[i]];
-    if (entry.annotations.some((a) => a.kind === 'redact')) {
+    if (needsFlatten(entry)) {
       spec.pages[i].flatten = await flattenPage(entry);
     }
   }
