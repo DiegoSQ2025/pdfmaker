@@ -481,7 +481,65 @@ async function main() {
     m = await analyze(page, out.buffer, 1, { regions: [{ x: 400, y: 280, w: 40, h: 40 }] });
     await page.close();
 
-    /* 15 — nome del file scaricato */
+    /* 15 — modifica del testo già presente */
+    console.log('\nNUOVO — Modifica del testo esistente');
+    const clickText = async (pg, idx, ptX, ptY) => {
+      const sc = await pg.evaluate((i) => Number(document.querySelector(`.page-card[data-index="${i}"] .page-overlay`).dataset.scale), idx);
+      await pg.locator(`.page-card[data-index="${idx}"] .page-overlay`).click({ position: { x: ptX * sc, y: ptY * sc } });
+    };
+    page = await open();
+    await load(page, three);
+    await page.click('[data-tool="edit"]');
+    await clickText(page, 0, 100, 64); // sulla riga "Pagina 1 normale"
+    await page.waitForSelector('#textModal:not([hidden])');
+    const prefill = await page.evaluate(() => ({
+      text: document.getElementById('textValue').value,
+      size: document.getElementById('textSize').value,
+      title: document.getElementById('textTitle').textContent,
+      removeShown: !document.getElementById('textRemoveRow').hidden,
+    }));
+    check('cliccando sul testo si apre l\'editor con il testo originale', prefill.text === 'Pagina 1 normale' && prefill.removeShown, JSON.stringify(prefill));
+    check('dimensione letta dal PDF (24)', Number(prefill.size) === 24, prefill.size);
+    await page.fill('#textValue', 'Pagina 1 MODIFICATA');
+    await page.click('#textConfirm');
+    const annKinds = await page.evaluate(() => state.layout[0].annotations.map((a) => a.kind));
+    check('creati riquadro di copertura e nuovo testo', annKinds.join() === 'cover,text', annKinds.join());
+    out = await exportNow(page);
+    info = await pdfInfo(page, out.buffer);
+    check('testo nuovo presente', /MODIFICATA/.test(info[0].text), info[0].text);
+    check('testo originale eliminato davvero dal file', !/normale/.test(info[0].text), info[0].text);
+    check('le altre pagine restano con il testo selezionabile', /SEGRETO/.test(info[2].text), info[2].text);
+    await page.close();
+
+    page = await open();
+    await load(page, three);
+    await page.click('[data-tool="edit"]');
+    await clickText(page, 0, 100, 64);
+    await page.waitForSelector('#textModal:not([hidden])');
+    await page.fill('#textValue', 'X');
+    await page.uncheck('#textRemoveOrig');
+    await page.click('#textConfirm');
+    out = await exportNow(page);
+    info = await pdfInfo(page, out.buffer);
+    check('senza "elimina": pagina non appiattita, testo selezionabile', /SEGRETO/.test(info[2].text) && /X/.test(info[0].text));
+    m = await analyze(page, out.buffer, 1, { regions: [{ x: 110, y: 50, w: 130, h: 30 }, { x: 72, y: 50, w: 14, h: 30 }] });
+    check('il vecchio testo è coperto dal riquadro', m.dark[0] < 0.005, `scuro ${(m.dark[0] * 100).toFixed(1)}%`);
+    check('il nuovo testo ("X") è visibile al suo posto', m.dark[1] > 0.02, `scuro ${(m.dark[1] * 100).toFixed(1)}%`);
+    await page.close();
+
+    page = await open();
+    await load(page, three);
+    await page.click('[data-tool="edit"]');
+    await clickText(page, 0, 400, 400); // area vuota
+    await page.waitForTimeout(400);
+    const blank = await page.evaluate(() => ({
+      modal: !document.getElementById('textModal').hidden,
+      toast: (document.querySelector('.toast') || {}).textContent || '',
+    }));
+    check('clic su area vuota: nessun editor e messaggio chiaro', !blank.modal && /testo modificabile/.test(blank.toast), JSON.stringify(blank));
+    await page.close();
+
+    /* 16 — nome del file scaricato */
     console.log('\nUso — nome del file');
     page = await open();
     await load(page, three);

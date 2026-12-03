@@ -171,6 +171,7 @@ body {
   gap: 18px;
   padding: 24px;
   align-items: flex-start;
+  justify-content: center;
 }
 
 .page-card {
@@ -197,6 +198,7 @@ body {
 }
 
 .page-card.tool-text,
+.page-card.tool-edit,
 .page-card.tool-image,
 .page-card.tool-redact {
   cursor: crosshair;
@@ -565,4 +567,28 @@ body {
 
 .num-preview {
   color: #333;
+}
+
+.annotation-cover {
+  cursor: move;
+}
+
+.annotation-cover:not(.is-selected) {
+  outline: 1px dashed rgba(26, 56, 191, 0.35);
+  outline-offset: 0;
+}
+
+.edit-hover {
+  position: absolute;
+  pointer-events: none;
+  background: rgba(79, 140, 255, 0.18);
+  outline: 1px solid rgba(79, 140, 255, 0.9);
+}
+
+#textRemoveRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  margin-top: 12px;
 }

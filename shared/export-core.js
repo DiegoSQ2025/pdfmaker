@@ -242,6 +242,23 @@
             color,
           });
         });
+      } else if (annotation.kind === 'cover') {
+        if (info.flat) continue; // già impresso nell'immagine della pagina
+        const c1 = toRawPoint({ x: annotation.x, y: annotation.y }, W, H, rotation, box);
+        const c2 = toRawPoint(
+          { x: annotation.x + Number(annotation.w || 0), y: annotation.y + Number(annotation.h || 0) },
+          W,
+          H,
+          rotation,
+          box
+        );
+        info.page.drawRectangle({
+          x: Math.min(c1.x, c2.x),
+          y: Math.min(c1.y, c2.y),
+          width: Math.abs(c2.x - c1.x),
+          height: Math.abs(c2.y - c1.y),
+          color: parseColor(annotation.color || '#ffffff', rgb),
+        });
       } else if (annotation.kind === 'redact') {
         if (info.flat) continue; // già impresso nell'immagine della pagina
         throw new Error('Oscuramento sicuro non disponibile: la pagina deve essere appiattita');

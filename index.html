@@ -6,7 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'" />
   <title>PDFMaker — Editor PDF</title>
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="css/style.css?v=2" />
+  <link rel="stylesheet" href="css/style.css?v=4" />
 </head>
 <body>
   <header class="toolbar">
@@ -22,6 +22,7 @@
     <div class="toolbar-group tools" role="toolbar" aria-label="Strumenti">
       <button class="btn tool active" data-tool="select" title="Sposta elementi">Sposta</button>
       <button class="btn tool" data-tool="text" title="Aggiungi testo">Testo</button>
+      <button class="btn tool" data-tool="edit" title="Modifica il testo già presente nel PDF: clicca su una riga">Modifica</button>
       <button class="btn tool" data-tool="image" title="Aggiungi immagine">Immagine</button>
       <button class="btn tool" data-tool="redact" title="Oscura: il testo coperto viene eliminato dal PDF finale">Oscura</button>
       <button class="btn tool" data-tool="signature" title="Firma a mano libera">Firma</button>
@@ -66,7 +67,7 @@
 
   <div id="textModal" class="modal-backdrop" hidden>
     <div class="modal">
-      <h2>Aggiungi testo</h2>
+      <h2 id="textTitle">Aggiungi testo</h2>
       <textarea id="textValue" rows="3" placeholder="Scrivi qui il testo&#8230;"></textarea>
       <div class="modal-row">
         <label>Dimensione
@@ -86,6 +87,11 @@
           Grassetto
         </label>
       </div>
+      <label class="checkbox" id="textRemoveRow" hidden>
+        <input type="checkbox" id="textRemoveOrig" checked="checked" />
+        Elimina davvero il testo originale dal file
+      </label>
+      <p class="modal-note" id="textRemoveNote" hidden>Con la casella attiva la pagina diventa un&#8217;immagine con il tuo nuovo testo sopra: il vecchio valore non si può più copiare. Senza, il vecchio testo resta nascosto ma recuperabile. Il nuovo testo usa il carattere Helvetica.</p>
       <div class="modal-actions">
         <button id="textCancel" class="btn">Annulla</button>
         <button id="textConfirm" class="btn primary">Inserisci</button>
