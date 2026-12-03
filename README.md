@@ -1,57 +1,70 @@
 # PDFMaker
 
-Web app full-stack per modificare file PDF: unire più documenti, riordinare, ruotare ed eliminare pagine, aggiungere testo e immagini con anteprima visuale WYSIWYG.
+Editor PDF che gira nel browser: unire, dividere, riordinare, ruotare ed eliminare pagine, aggiungere testo, immagini, firma, numeri di pagina e filigrana, oscurare dati sensibili. **I file non lasciano mai il tuo computer**: l'elaborazione è fatta dal browser con pdf-lib e PDF.js.
 
 ## Funzionalità
 
-- **Caricamento multiplo** — trascina più PDF nella pagina o selezionali
+- **Caricamento multiplo** — trascina più PDF nella pagina o selezionali. Anche le **immagini** (PNG, JPEG, WebP, GIF…) vengono accettate e diventano pagine A4.
 - **Unione e riordino** — trascina le miniature per riordinare le pagine di tutti i file
-- **Rotazione** — ruota ogni singola pagina di 90°
-- **Eliminazione pagine** — rimuovi le pagine che non servono
-- **Testo libero** — scegli strumento Testo, clicca sulla pagina, scrivi con dimensione, colore e grassetto configurabili (doppio clic per rieditare)
-- **Immagini** — inserisci PNG/JPEG e ridimensionale trascinando l'angolino
-- **Zoom anteprime** — pulsanti − / + e "Adatta" in barra: ingrandisci le pagine per modificare con precisione; il livello viene ricordato nel browser
-- **Modifica testo esistente** — doppio clic (o pulsante ✎) su un testo inserito per riscriverlo
-- **Oscura** — disegna rettangoli neri opachi sopra informazioni sensibili: nel PDF finale il contenuto è coperto in modo permanente (ispirato allo strumento "Oscura PDF" di Smallpdf)
-- **Firma** — disegna la firma a mano libera (mouse o touch) e posizionala sulla pagina
-- **Duplica pagina** — pulsante ⧉ su ogni pagina
-- **Elimina elementi** — seleziona testo/immagine/casella e premi Canc (o Backspace)
-- **Esportazione** — il PDF finale viene generato lato server ed è scaricabile subito
+- **Rotazione, duplicazione, eliminazione** di singole pagine
+- **Dividi** — spezza il documento ogni N pagine oppure per intervalli (`1-3, 5, 7-9`); ottieni un archivio ZIP con un PDF per ogni parte
+- **Numeri di pagina** — sei posizioni, quattro formati (`1`, `Pagina 1`, `1 / 10`, `Pagina 1 di 10`), numero iniziale e dimensione
+- **Filigrana** — testo diagonale o orizzontale, con colore e intensità
+- **Testo libero** — dimensione, colore e grassetto; doppio clic per modificarlo
+- **Immagini e firma a mano libera** — si spostano e si ridimensionano trascinando l'angolo
+- **Oscura** — vedi sotto
+- **Zoom** — pulsanti − / + e "Adatta"; il livello viene ricordato nel browser
+- **Elimina elementi** — selezionali e premi Canc
 
-## Architettura
+I numeri di pagina e la filigrana compaiono in anteprima sulle miniature e vengono applicati al PDF scaricato (e alle parti create con "Dividi").
 
-| Parte    | Tecnologia                                  |
-| -------- | ------------------------------------------- |
-| Backend  | Node.js + Express + Multer + pdf-lib        |
-| Frontend | HTML/CSS/JavaScript puro + PDF.js (preview) |
+### Oscura: come funziona davvero
 
-Le anteprime sono renderizzate nel browser con PDF.js; tutte le modifiche strutturali e il disegno di testo/immagini vengono applicati dal backend con pdf-lib tramite un unico endpoint `POST /api/export` che riceve i file sorgente e una "spec" JSON (ordine pagine, rotazioni, annotazioni) e restituisce il PDF finale.
-
-Il posizionamento gestisce correttamente le pagine ruotate: le coordinate sono convertite tra lo spazio di visualizzazione e quello nativo del PDF anche a 90°/180°/270°.
+Una casella nera disegnata sopra il testo **non lo elimina**: resterebbe selezionabile e copiabile. Per questo, nel PDF scaricato ogni pagina con almeno una casella di oscuramento viene **trasformata in un'immagine** con le caselle impresse: sotto non c'è più nessun testo. La conseguenza è che quelle pagine non hanno più testo selezionabile né ricercabile (le altre pagine restano invariate). I metadati del documento originale non vengono copiati.
 
 ## Uso online (senza installare nulla)
 
-Il frontend elabora i PDF direttamente nel browser (pdf-lib + PDF.js via CDN), quindi il sito funziona anche **senza backend**:
+Il sito è statico e funziona senza backend:
 
 1. Abilita GitHub Pages sul repository: **Settings → Pages** → Source: *Deploy from a branch* → branch `main`, cartella `/ (root)` → Save
 2. L'app sarà raggiungibile all'indirizzo `https://<utente>.github.io/pdfmaker/`
 
-Alternativa senza configurazione: apri il repository su [CodeSandbox](https://codesandbox.io/s/github/DiegoSQ2025/pdfmaker) o [StackBlitz](https://stackblitz.com/github/DiegoSQ2025/pdfmaker), che eseguono il server Node nel browser senza installare nulla sul tuo PC.
+Le librerie (pdf-lib, PDF.js) sono nella cartella `vendor/`: nessun CDN.
 
 ## Avvio locale (opzionale)
-
-L'avvio locale serve solo se preferisci l'elaborazione lato backend:
 
 ```bash
 npm install
 npm start
 ```
 
-Apri http://localhost:3000 (porta configurabile con `PORT`). Non richiede permessi di amministratore e non installa nulla a livello di sistema: le dipendenze vivono nella cartella `node_modules` del progetto.
+Apri http://localhost:3000 (porta configurabile con `PORT`). Non richiede permessi di amministratore: le dipendenze vivono nella cartella `node_modules` del progetto. Il server pubblica solo l'interfaccia (`index.html`, `css`, `js`, `shared`, `vendor`) e l'API descritta sotto; l'interfaccia web non lo usa per elaborare i PDF.
 
-> Se il backend non risponde (es. su Pages), l'app passa automaticamente alla generazione del PDF nel browser.
+## Architettura
 
-## API
+| Parte    | Tecnologia                                                         |
+| -------- | ------------------------------------------------------------------ |
+| Frontend | HTML/CSS/JavaScript puro + PDF.js (anteprime) + pdf-lib (modifica) |
+| Condiviso | `shared/export-core.js` (costruzione del PDF), `shared/zip.js` (ZIP e intervalli) |
+| Backend opzionale | Node.js + Express + Multer + pdf-lib (stesso `export-core`) |
+
+Le anteprime sono disegnate solo per le pagine vicine alla vista e liberate quando escono, così anche i PDF da centinaia di pagine restano gestibili. Modificare un elemento ridisegna solo la sua pagina.
+
+Le coordinate sono gestite correttamente per pagine ruotate (90°/180°/270°) e per pagine con MediaBox/CropBox che non parte da (0,0).
+
+## Test
+
+```bash
+npm test                       # DOM (jsdom) + regressioni in browser reale
+npm run test:regressioni       # solo regressioni; CHROME_PATH=/percorso/browser se serve
+npm start &                    # poi, con il server attivo:
+node scripts/test-export.js
+node scripts/test-simulations.js
+```
+
+`test-regressions.js` apre l'app in un browser vero con PDF di prova e verifica, tra l'altro: rotazione con annotazioni, oscuramento reale (il testo non è più estraibile), simbolo €, assenza di pagine duplicate, posizione degli elementi su tutte le rotazioni e con MediaBox spostato, nessun invio di file in rete, Dividi, numeri di pagina, filigrana e immagini come pagine.
+
+## API (opzionale)
 
 ### `GET /api/health`
 
@@ -61,9 +74,12 @@ Verifica di stato.
 
 - `files` — uno o più PDF (multipart, campo `files`)
 - `spec` — JSON con:
-  - `pages`: `[{ file, page, rotation }]` ordine e rotazione (0/90/180/270) delle pagine del documento di uscita
-  - `annotations`: `[{ kind: "text" | "image", page, x, y, ... }]` coordinate in punti PDF, origine alto-sinistra dello spazio visualizzato
+  - `pages`: `[{ file, page, rotation, flatten? }]` ordine e rotazione (0/90/180/270) delle pagine di uscita. `flatten` (`{ image, width, height }`, PNG/JPEG in data URL, dimensioni in punti PDF) sostituisce la pagina con un'immagine ed è **obbligatorio** per le pagine con annotazioni `redact`
+  - `annotations`: `[{ kind: "text" | "image" | "redact", page, x, y, ... }]` coordinate in punti PDF, origine in alto a sinistra dell'area visibile della pagina
     - testo: `text`, `size`, `color` (hex), `bold`
     - immagine: `w`, `h`, `image` (data URL PNG/JPEG)
+    - oscura: `w`, `h` (già impresso nell'immagine `flatten`; senza `flatten` la richiesta è rifiutata con 400 perché il testo sotto resterebbe leggibile)
+  - `watermark` (opzionale): `{ text, size, opacity, color, angle }`
+  - `pageNumbers` (opzionale): `{ position, format, start, size, margin, color }` con `format` che usa `{n}` e `{N}`
 
 Risposta: il PDF generato.

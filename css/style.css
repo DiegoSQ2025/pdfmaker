@@ -481,3 +481,88 @@ body {
   padding: 2px 0;
   word-break: break-all;
 }
+
+/* ---- v2: nuove funzioni e correzioni ---- */
+[hidden] {
+  display: none !important;
+}
+
+.resize-handle {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 12px;
+  height: 12px;
+  background: var(--accent);
+  border-radius: 3px;
+  cursor: nwse-resize;
+}
+
+.btn.on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.btn.danger {
+  color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
+  margin-right: auto;
+}
+
+.modal-note {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.modal-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 16px;
+  margin-top: 6px;
+}
+
+.modal-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.modal-grid label.wide {
+  grid-column: 1 / -1;
+}
+
+.modal-grid select,
+.modal-grid input[type="number"],
+.modal-grid input[type="text"] {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--bg-soft);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.wm-preview,
+.num-preview {
+  position: absolute;
+  pointer-events: none;
+  white-space: nowrap;
+  font-family: Helvetica, Arial, sans-serif;
+}
+
+.wm-preview {
+  left: 50%;
+  top: 50%;
+  font-weight: 700;
+}
+
+.num-preview {
+  color: #333;
+}

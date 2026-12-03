@@ -12,12 +12,18 @@ const state = {
   zoom: 1,
   lastEditTap: null,
   pendingSignature: null,
+  renderSeq: 0,
+  observer: null,
+  pageNumbers: null,
+  watermark: null,
 };
 
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 4;
 const ZOOM_STEP = 1.25;
 const THUMB_BASE_WIDTH = 300;
+const MAX_CANVAS_PIXELS = 16e6;
+const TOOL_CLASSES = ['tool-select', 'tool-text', 'tool-image', 'tool-redact', 'tool-signature'];
 
 function loadSavedZoom() {
   try {
@@ -52,34 +58,64 @@ const toolsMeta = {
   signature: { cls: 'tool-signature', cursor: 'crosshair' },
 };
 
+const byId = (id) => document.getElementById(id);
+
 const els = {
-  pdfInput: document.getElementById('pdfInput'),
-  imageInput: document.getElementById('imageInput'),
-  addPdfBtn: document.getElementById('addPdfBtn'),
-  dropzone: document.getElementById('dropzone'),
-  dropzoneBtn: document.getElementById('dropzoneBtn'),
-  pagesGrid: document.getElementById('pagesGrid'),
-  exportBtn: document.getElementById('exportBtn'),
-  status: document.getElementById('status'),
-  textModal: document.getElementById('textModal'),
-  textValue: document.getElementById('textValue'),
-  textSize: document.getElementById('textSize'),
-  textColor: document.getElementById('textColor'),
-  textBold: document.getElementById('textBold'),
-  textConfirm: document.getElementById('textConfirm'),
-  textCancel: document.getElementById('textCancel'),
-  toast: document.getElementById('toast'),
-  workspace: document.getElementById('workspace'),
-  zoomGroup: document.getElementById('zoomGroup'),
-  zoomOutBtn: document.getElementById('zoomOutBtn'),
-  zoomInBtn: document.getElementById('zoomInBtn'),
-  zoomResetBtn: document.getElementById('zoomResetBtn'),
-  zoomFitBtn: document.getElementById('zoomFitBtn'),
-  sigModal: document.getElementById('sigModal'),
-  sigCanvas: document.getElementById('sigCanvas'),
-  sigClear: document.getElementById('sigClear'),
-  sigCancel: document.getElementById('sigCancel'),
-  sigConfirm: document.getElementById('sigConfirm'),
+  pdfInput: byId('pdfInput'),
+  imageInput: byId('imageInput'),
+  addPdfBtn: byId('addPdfBtn'),
+  dropzone: byId('dropzone'),
+  dropzoneBtn: byId('dropzoneBtn'),
+  pagesGrid: byId('pagesGrid'),
+  exportBtn: byId('exportBtn'),
+  status: byId('status'),
+  textModal: byId('textModal'),
+  textValue: byId('textValue'),
+  textSize: byId('textSize'),
+  textColor: byId('textColor'),
+  textBold: byId('textBold'),
+  textConfirm: byId('textConfirm'),
+  textCancel: byId('textCancel'),
+  toast: byId('toast'),
+  workspace: byId('workspace'),
+  zoomGroup: byId('zoomGroup'),
+  zoomOutBtn: byId('zoomOutBtn'),
+  zoomInBtn: byId('zoomInBtn'),
+  zoomResetBtn: byId('zoomResetBtn'),
+  zoomFitBtn: byId('zoomFitBtn'),
+  sigModal: byId('sigModal'),
+  sigCanvas: byId('sigCanvas'),
+  sigClear: byId('sigClear'),
+  sigCancel: byId('sigCancel'),
+  sigConfirm: byId('sigConfirm'),
+  docGroup: byId('docGroup'),
+  splitBtn: byId('splitBtn'),
+  numBtn: byId('numBtn'),
+  wmBtn: byId('wmBtn'),
+  splitModal: byId('splitModal'),
+  splitMode: byId('splitMode'),
+  splitEvery: byId('splitEvery'),
+  splitRanges: byId('splitRanges'),
+  splitInfo: byId('splitInfo'),
+  splitCancel: byId('splitCancel'),
+  splitConfirm: byId('splitConfirm'),
+  numModal: byId('numModal'),
+  numPosition: byId('numPosition'),
+  numFormat: byId('numFormat'),
+  numStart: byId('numStart'),
+  numSize: byId('numSize'),
+  numRemove: byId('numRemove'),
+  numCancel: byId('numCancel'),
+  numConfirm: byId('numConfirm'),
+  wmModal: byId('wmModal'),
+  wmText: byId('wmText'),
+  wmSize: byId('wmSize'),
+  wmOpacity: byId('wmOpacity'),
+  wmColor: byId('wmColor'),
+  wmAngle: byId('wmAngle'),
+  wmRemove: byId('wmRemove'),
+  wmCancel: byId('wmCancel'),
+  wmConfirm: byId('wmConfirm'),
 };
 
 loadSavedZoom();
@@ -92,25 +128,66 @@ function showToast(message, isError) {
   clearTimeout(showToast.timer);
   showToast.timer = setTimeout(() => {
     els.toast.hidden = true;
-  }, 3200);
+  }, isError ? 6000 : 3200);
 }
 
 function setStatus(text) {
   els.status.textContent = text;
 }
 
+function updateStatusCount() {
+  setStatus(`${state.layout.length} pagine · ${state.files.length} file`);
+}
+
+function normalizeAngle(angle) {
+  return ((Math.round(angle / 90) * 90) % 360 + 360) % 360;
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[ch]);
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // Revocare subito può interrompere il download in alcuni browser.
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function baseName() {
+  const first = state.files[0];
+  const raw = first ? first.name.replace(/\.pdf$/i, '') : 'documento';
+  return raw.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'documento';
+}
+
+function suggestedFilename() {
+  return state.files.length === 1 ? `${baseName()}-modificato.pdf` : 'documento-unito.pdf';
+}
+
+/* ---------- Strumenti e stato interfaccia ---------- */
+
 function updateToolUi() {
   document.querySelectorAll('.btn.tool').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tool === state.tool);
   });
   document.querySelectorAll('.page-card').forEach((card) => {
-    card.classList.remove('tool-select', 'tool-text', 'tool-image');
+    TOOL_CLASSES.forEach((cls) => card.classList.remove(cls));
     card.classList.add(toolsMeta[state.tool].cls);
+    card.draggable = state.tool === 'select';
   });
-}
-
-function normalizeAngle(angle) {
-  return ((Math.round(angle / 90) * 90) % 360 + 360) % 360;
+  if (els.numBtn) els.numBtn.classList.toggle('on', Boolean(state.pageNumbers));
+  if (els.wmBtn) els.wmBtn.classList.toggle('on', Boolean(state.watermark));
 }
 
 async function getDisplaySize(entry) {
@@ -119,55 +196,175 @@ async function getDisplaySize(entry) {
   return { width: viewport.width, height: viewport.height };
 }
 
+/* ---------- Caricamento file ---------- */
+
+function isImageFile(file) {
+  return /^image\//.test(file.type) || /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name);
+}
+
+function isPdfFile(file) {
+  return file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+}
+
+async function readImageFile(file) {
+  const raw = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error(`Lettura di "${file.name}" non riuscita`));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error(`Il browser non riesce a leggere l'immagine "${file.name}"`));
+    image.src = raw;
+  });
+  const width = img.naturalWidth;
+  const height = img.naturalHeight;
+  if (/^data:image\/(png|jpeg);base64,/.test(raw)) {
+    return { dataUrl: raw, width, height };
+  }
+  // WebP, GIF, BMP, AVIF: convertiti in PNG
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext('2d').drawImage(img, 0, 0);
+  return { dataUrl: canvas.toDataURL('image/png'), width, height };
+}
+
+// Un'immagine diventa un PDF di una pagina (A4, orientata come l'immagine).
+async function imageToPdfBytes(file) {
+  const img = await readImageFile(file);
+  const doc = await window.PDFLib.PDFDocument.create();
+  const bytes = window.PDFMakerCore.dataUrlToBytes(img.dataUrl);
+  const embedded = img.dataUrl.indexOf('data:image/png') === 0
+    ? await doc.embedPng(bytes)
+    : await doc.embedJpg(bytes);
+  const landscape = img.width > img.height;
+  const pageW = landscape ? 842 : 595;
+  const pageH = landscape ? 595 : 842;
+  const margin = 28;
+  const k = Math.min((pageW - 2 * margin) / img.width, (pageH - 2 * margin) / img.height);
+  const w = img.width * k;
+  const h = img.height * k;
+  const page = doc.addPage([pageW, pageH]);
+  page.drawImage(embedded, { x: (pageW - w) / 2, y: (pageH - h) / 2, width: w, height: h });
+  return new Uint8Array(await doc.save());
+}
+
+async function loadOneFile(file) {
+  let bytes;
+  let displayName = file.name;
+  if (isImageFile(file) && !isPdfFile(file)) {
+    bytes = await imageToPdfBytes(file);
+    displayName = file.name.replace(/\.[a-z0-9]+$/i, '') + '.pdf';
+  } else {
+    bytes = new Uint8Array(await file.arrayBuffer());
+  }
+
+  let pdfDoc;
+  try {
+    pdfDoc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+  } catch (loadErr) {
+    if (loadErr && loadErr.name === 'PasswordException') {
+      throw new Error(`Il file "${file.name}" è protetto da password: rimuovi la protezione prima di caricarlo`);
+    }
+    if (/invalid pdf structure|can't parse|corrupt|missing pdf/i.test(String(loadErr && loadErr.message))) {
+      throw new Error(`Il file "${file.name}" non sembra un PDF valido o è corrotto`);
+    }
+    throw loadErr;
+  }
+
+  const pages = [];
+  const layoutEntries = [];
+  const fileIndex = state.files.length;
+  for (let i = 0; i < pdfDoc.numPages; i += 1) {
+    const pdfPage = await pdfDoc.getPage(i + 1);
+    const rot = normalizeAngle(pdfPage.rotate);
+    pages.push({ intrinsicRotation: rot });
+    layoutEntries.push({ file: fileIndex, page: i, rot, annotations: [] });
+  }
+  // Aggiunge allo stato solo a file letto per intero: nessuno stato a metà.
+  state.files.push({ name: displayName, bytes, pdfDoc, pages });
+  state.layout.push(...layoutEntries);
+}
+
 async function handlePdfFiles(fileList) {
-  const pdfFiles = Array.from(fileList).filter((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
-  if (pdfFiles.length === 0) {
-    showToast('Seleziona almeno un file PDF', true);
+  const accepted = Array.from(fileList).filter((f) => isPdfFile(f) || isImageFile(f));
+  if (accepted.length === 0) {
+    showToast('Seleziona almeno un file PDF o un\'immagine', true);
     return;
   }
 
   setStatus('Caricamento in corso…');
-  try {
-    for (const file of pdfFiles) {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      try {
-        const pdfDoc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
-
-        const fileEntry = { name: file.name, bytes, pdfDoc, pages: [] };
-        for (let i = 0; i < pdfDoc.numPages; i += 1) {
-          const pdfPage = await pdfDoc.getPage(i + 1);
-          fileEntry.pages.push({ intrinsicRotation: normalizeAngle(pdfPage.rotate) });
-          state.layout.push({
-            file: state.files.length,
-            page: i,
-            rot: normalizeAngle(pdfPage.rotate),
-            annotations: [],
-          });
-        }
-        state.files.push(fileEntry);
-      } catch (loadErr) {
-        if (loadErr && loadErr.name === 'PasswordException') {
-          throw new Error(`Il file "${file.name}" è protetto da password: rimuovi la protezione prima di caricarlo`);
-        }
-        if (/invalid pdf structure|can't parse|corrupt/i.test(String(loadErr && loadErr.message))) {
-          throw new Error(`Il file "${file.name}" non sembra un PDF valido o è corrotto`);
-        }
-        throw loadErr;
-      }
+  const errors = [];
+  for (const file of accepted) {
+    try {
+      await loadOneFile(file);
+    } catch (err) {
+      console.error(err);
+      errors.push(err && err.message ? err.message : `Impossibile leggere "${file.name}"`);
     }
+  }
 
+  if (state.layout.length > 0) {
     els.dropzone.hidden = true;
     els.pagesGrid.hidden = false;
     els.zoomGroup.hidden = false;
+    els.docGroup.hidden = false;
     applyZoomLabel();
     updateToolUi();
+    state.selectedAnnotation = null;
     await renderAll();
-    setStatus(`${state.layout.length} pagine · ${state.files.length} file`);
-  } catch (err) {
-    console.error(err);
-    const message = err && err.message ? err.message : 'Impossibile leggere uno dei PDF';
-    showToast(message, true);
-    setStatus('Errore di caricamento');
+    updateStatusCount();
+  } else {
+    setStatus('');
+  }
+  if (errors.length > 0) {
+    showToast(errors.join(' · '), true);
+    if (state.layout.length === 0) setStatus('Errore di caricamento');
+  }
+}
+
+/* ---------- Rendering delle pagine ---------- */
+
+function buildRenderError(err, entry) {
+  const box = document.createElement('div');
+  box.className = 'render-error';
+  box.textContent = `Anteprima pagina ${entry.page + 1} non riuscita: ${err && err.message ? err.message : String(err)}`;
+  return box;
+}
+
+function buildPreviewOverlays(overlay, index, scale, displayWidth, displayHeight) {
+  if (state.watermark) {
+    const cfg = state.watermark;
+    const wm = document.createElement('div');
+    wm.className = 'wm-preview';
+    wm.textContent = cfg.text;
+    wm.style.fontSize = `${cfg.size * scale}px`;
+    wm.style.color = cfg.color;
+    wm.style.opacity = String(cfg.opacity);
+    wm.style.transform = `translate(-50%, -50%) rotate(${-cfg.angle}deg)`;
+    overlay.appendChild(wm);
+  }
+  if (state.pageNumbers) {
+    const cfg = state.pageNumbers;
+    const total = state.layout.length;
+    const num = document.createElement('div');
+    num.className = 'num-preview';
+    num.textContent = window.PDFMakerCore.formatPageNumber(cfg.format, cfg.start + index, cfg.start + total - 1);
+    num.style.fontSize = `${cfg.size * scale}px`;
+    const [vertical, horizontal] = cfg.position.split('-');
+    const offset = `${Math.max(2, 28 * scale - cfg.size * scale * 0.2)}px`;
+    if (vertical === 'top') num.style.top = offset;
+    else num.style.bottom = offset;
+    if (horizontal === 'left') num.style.left = `${28 * scale}px`;
+    else if (horizontal === 'right') num.style.right = `${28 * scale}px`;
+    else {
+      num.style.left = '50%';
+      num.style.transform = 'translateX(-50%)';
+    }
+    overlay.appendChild(num);
   }
 }
 
@@ -182,50 +379,73 @@ async function renderPageCard(entry, index) {
     1600,
     Math.max(140, THUMB_BASE_WIDTH * (display.width / 700) * state.zoom)
   );
+  const cssHeight = Math.round(cssWidth * aspect);
   const scale = cssWidth / display.width;
-  const viewport = pdfPage.getViewport({ scale, rotation });
 
   const card = document.createElement('div');
   card.className = `page-card ${toolsMeta[state.tool].cls}`;
-  card.draggable = state.tool === 'select' && state.selectedAnnotation === null;
+  card.draggable = state.tool === 'select';
   card.dataset.index = index;
 
   const thumbWrap = document.createElement('div');
   thumbWrap.className = 'page-thumb-wrap';
   thumbWrap.style.width = `${cssWidth}px`;
-  thumbWrap.style.height = `${Math.round(cssWidth * aspect)}px`;
+  thumbWrap.style.height = `${cssHeight}px`;
 
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(viewport.width);
-  canvas.height = Math.round(viewport.height);
+  canvas.width = 0; // nessuna memoria finché la pagina non viene disegnata
+  canvas.height = 0;
+  canvas.style.width = `${cssWidth}px`;
+  canvas.style.height = `${cssHeight}px`;
   thumbWrap.appendChild(canvas);
 
   const overlay = document.createElement('div');
   overlay.className = 'page-overlay';
+  overlay.dataset.scale = String(scale);
   overlay.title = 'Clicca per posizionare';
   overlay.addEventListener('click', (event) => handlePlacementClick(event, index, scale));
   overlay.addEventListener('mousedown', (event) => {
     if (state.tool === 'redact') startRedactDraw(event, overlay, index, scale);
   });
   thumbWrap.appendChild(overlay);
+  fillOverlay(overlay, index, scale);
+  buildPreviewOverlays(overlay, index, scale, display.width, display.height);
 
-  entry.annotations.forEach((annotation, annotationIndex) => {
-    overlay.appendChild(buildAnnotationElement(annotation, annotationIndex, index, scale));
-  });
-
-  let renderTask = null;
-  try {
-    renderTask = pdfPage.render({ canvasContext: canvas.getContext('2d'), viewport });
-  } catch (renderErr) {
-    renderTask = null;
-    thumbWrap.appendChild(buildRenderError(renderErr, entry));
-  }
-  if (renderTask) {
-    renderTask.promise.then(() => {}, (err) => {
-      if (err && err.name === 'RenderingCancelledException') return;
-      thumbWrap.appendChild(buildRenderError(err, entry));
-    });
-  }
+  // Disegno pigro: la pagina viene resa solo quando è vicina alla vista e
+  // liberata quando se ne va, così i PDF lunghi non esauriscono la memoria.
+  const lazy = { on: false, task: null };
+  lazy.paint = function paint() {
+    if (lazy.on) return;
+    lazy.on = true;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const base = pdfPage.getViewport({ scale: scale * dpr, rotation });
+    const pixels = base.width * base.height;
+    if (pixels > MAX_CANVAS_PIXELS) dpr *= Math.sqrt(MAX_CANVAS_PIXELS / pixels);
+    const viewport = pdfPage.getViewport({ scale: scale * dpr, rotation });
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+    try {
+      lazy.task = pdfPage.render({ canvasContext: canvas.getContext('2d'), viewport });
+      lazy.task.promise.then(() => {}, (err) => {
+        if (err && err.name === 'RenderingCancelledException') return;
+        thumbWrap.appendChild(buildRenderError(err, entry));
+      });
+    } catch (renderErr) {
+      thumbWrap.appendChild(buildRenderError(renderErr, entry));
+    }
+  };
+  lazy.release = function release() {
+    if (!lazy.on) return;
+    lazy.on = false;
+    try {
+      if (lazy.task && lazy.task.cancel) lazy.task.cancel();
+    } catch (err) {
+      /* già terminato */
+    }
+    canvas.width = 0;
+    canvas.height = 0;
+  };
+  card._lazy = lazy;
 
   const meta = document.createElement('div');
   meta.className = 'page-meta';
@@ -278,54 +498,87 @@ async function renderPageCard(entry, index) {
   card.addEventListener('drop', (event) => {
     event.preventDefault();
     card.classList.remove('dragover');
-    const from = Number(event.dataTransfer.getData('text/plain'));
+    const raw = event.dataTransfer.getData('text/plain');
+    if (raw === '') return; // trascinamento di un file dal sistema: gestito dalla finestra
+    const from = Number(raw);
     const to = index;
     if (Number.isNaN(from) || from === to) return;
+    event.stopPropagation();
     const moved = state.layout.splice(from, 1)[0];
     state.layout.splice(to, 0, moved);
+    state.selectedAnnotation = null;
     renderAll();
   });
 
   return card;
 }
 
-function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, (ch) => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;',
-  })[ch]);
-}
+async function renderAll() {
+  // Se arriva un nuovo rendering mentre il precedente è in corso, vince l'ultimo:
+  // prima i due rendering si sommavano e ogni pagina compariva più volte.
+  const seq = ++state.renderSeq;
+  const cards = await Promise.all(state.layout.map((entry, index) => renderPageCard(entry, index)));
+  if (seq !== state.renderSeq) return;
 
-function buildRenderError(err, entry) {
-  const box = document.createElement('div');
-  box.className = 'render-error';
-  box.textContent = `Anteprima pagina ${entry.page + 1} non riuscita: ${err && err.message ? err.message : String(err)}`;
-  return box;
-}
-
-function logDiagnostic(message) {
-  const panel = document.getElementById('diagnostics');
-  if (!panel) return;
-  panel.hidden = false;
-  const line = document.createElement('div');
-  line.className = 'diag-line';
-  line.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
-  panel.appendChild(line);
-  while (panel.children.length > 8) {
-    panel.removeChild(panel.firstChild);
+  if (state.observer) {
+    state.observer.disconnect();
+    state.observer = null;
   }
+  els.pagesGrid.replaceChildren(...cards);
+
+  if (typeof window.IntersectionObserver === 'function') {
+    state.observer = new window.IntersectionObserver((entries) => {
+      entries.forEach((item) => {
+        const lazy = item.target._lazy;
+        if (!lazy) return;
+        if (item.isIntersecting) lazy.paint();
+        else lazy.release();
+      });
+    }, { rootMargin: '900px 0px' });
+    cards.forEach((card) => state.observer.observe(card));
+  } else {
+    cards.forEach((card) => card._lazy.paint());
+  }
+  updateToolUi();
 }
 
-window.addEventListener('error', (event) => {
-  logDiagnostic(`Errore: ${event.message}`);
-});
-window.addEventListener('unhandledrejection', (event) => {
-  const reason = event.reason && (event.reason.message || String(event.reason));
-  logDiagnostic(`Errore asincrono: ${reason}`);
-});
+/* ---------- Annotazioni (solo il livello della pagina, senza ridisegnare tutto) ---------- */
+
+function overlayFor(pageIndex) {
+  return els.pagesGrid.querySelector(`.page-card[data-index="${pageIndex}"] .page-overlay`);
+}
+
+function fillOverlay(overlay, pageIndex, scale) {
+  const entry = state.layout[pageIndex];
+  if (!entry) return;
+  entry.annotations.forEach((annotation, annotationIndex) => {
+    overlay.appendChild(buildAnnotationElement(annotation, annotationIndex, pageIndex, scale));
+  });
+}
+
+function refreshOverlay(pageIndex) {
+  const overlay = overlayFor(pageIndex);
+  if (!overlay) {
+    renderAll();
+    return;
+  }
+  overlay.querySelectorAll('.annotation').forEach((node) => node.remove());
+  fillOverlay(overlay, pageIndex, Number(overlay.dataset.scale));
+}
+
+function selectAnnotation(pageIndex, annotationIndex) {
+  const previous = state.selectedAnnotation;
+  state.selectedAnnotation = { page: pageIndex, index: annotationIndex };
+  if (previous && previous.page !== pageIndex) refreshOverlay(previous.page);
+  refreshOverlay(pageIndex);
+}
+
+function clearSelection() {
+  const previous = state.selectedAnnotation;
+  if (!previous) return;
+  state.selectedAnnotation = null;
+  if (state.layout[previous.page]) refreshOverlay(previous.page);
+}
 
 function buildAnnotationElement(annotation, annotationIndex, pageIndex, scale) {
   const element = document.createElement('div');
@@ -353,42 +606,35 @@ function buildAnnotationElement(annotation, annotationIndex, pageIndex, scale) {
     } else {
       element.style.background = 'rgba(219, 27, 38, 0.2)';
     }
+  }
 
-    if (state.selectedAnnotation && state.selectedAnnotation.page === pageIndex
-      && state.selectedAnnotation.index === annotationIndex) {
-      element.classList.add('is-selected');
+  const isSelected = state.selectedAnnotation
+    && state.selectedAnnotation.page === pageIndex
+    && state.selectedAnnotation.index === annotationIndex;
+  if (isSelected) {
+    element.classList.add('is-selected');
+    if (annotation.kind !== 'text') {
       const handle = document.createElement('div');
       handle.className = 'resize-handle';
-      handle.style.position = 'absolute';
-      handle.style.right = '-6px';
-      handle.style.bottom = '-6px';
-      handle.style.width = '12px';
-      handle.style.height = '12px';
-      handle.style.background = 'var(--accent)';
-      handle.style.borderRadius = '3px';
-      handle.style.cursor = 'nwse-resize';
       handle.addEventListener('mousedown', (event) => startResize(event, pageIndex, annotationIndex, scale));
       element.appendChild(handle);
-
-      if (annotation.kind === 'text') {
-        const editBtn = document.createElement('div');
-        editBtn.className = 'edit-handle';
-        editBtn.title = 'Modifica testo (oppure doppio clic)';
-        editBtn.textContent = '\u270e';
-        editBtn.addEventListener('mousedown', (event) => event.stopPropagation());
-        editBtn.addEventListener('click', (event) => {
-          event.stopPropagation();
-          openTextEditor(pageIndex, annotationIndex);
-        });
-        element.appendChild(editBtn);
-      }
+    } else {
+      const editBtn = document.createElement('div');
+      editBtn.className = 'edit-handle';
+      editBtn.title = 'Modifica testo (oppure doppio clic)';
+      editBtn.textContent = '✎';
+      editBtn.addEventListener('mousedown', (event) => event.stopPropagation());
+      editBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openTextEditor(pageIndex, annotationIndex);
+      });
+      element.appendChild(editBtn);
     }
   }
 
   element.addEventListener('click', (event) => event.stopPropagation());
   element.addEventListener('mousedown', (event) =>
     startAnnotationDrag(event, pageIndex, annotationIndex, scale));
-
   element.addEventListener('dblclick', () => {
     openTextEditor(pageIndex, annotationIndex);
   });
@@ -432,8 +678,8 @@ function startRedactDraw(event, overlay, pageIndex, scale) {
     const h = Math.abs(endY - startY) / scale;
     if (w < 4 || h < 4) return;
     state.layout[pageIndex].annotations.push({ kind: 'redact', x, y, w, h });
-    renderAll();
-    showToast('Casella di oscuramento creata: copre il contenuto nel PDF finale');
+    refreshOverlay(pageIndex);
+    showToast('Casella di oscuramento creata: nel PDF finale la pagina diventa un\'immagine senza il testo coperto');
   }
 
   document.addEventListener('mousemove', onMove);
@@ -455,7 +701,7 @@ function openTextEditor(pageIndex, annotationIndex) {
         annotationEntry.size = size;
         annotationEntry.color = color;
         annotationEntry.bold = bold;
-        renderAll();
+        refreshOverlay(pageIndex);
       }
     },
   });
@@ -466,6 +712,7 @@ function startAnnotationDrag(event, pageIndex, annotationIndex, scale) {
   event.stopPropagation();
   if (state.tool !== 'select') return;
 
+  const overlay = event.currentTarget.parentNode; // prima che l'elemento venga ricreato
   const now = Date.now();
   const lastTap = state.lastEditTap;
   if (lastTap && lastTap.page === pageIndex && lastTap.index === annotationIndex
@@ -483,14 +730,13 @@ function startAnnotationDrag(event, pageIndex, annotationIndex, scale) {
   const startY = event.clientY;
   const originX = annotation.x;
   const originY = annotation.y;
-  const overlay = event.target.closest('.page-overlay');
 
   function onMove(moveEvent) {
     const dx = (moveEvent.clientX - startX) / scale;
     const dy = (moveEvent.clientY - startY) / scale;
     annotation.x = originX + dx;
     annotation.y = originY + dy;
-    const el = overlay.querySelector(`[data-annotation="${annotationIndex}"]`);
+    const el = overlay && overlay.querySelector(`[data-annotation="${annotationIndex}"]`);
     if (el) {
       el.style.left = `${Math.max(0, annotation.x) * scale}px`;
       el.style.top = `${Math.max(0, annotation.y) * scale}px`;
@@ -512,6 +758,7 @@ function startResize(event, pageIndex, annotationIndex, scale) {
   event.preventDefault();
   event.stopPropagation();
   const annotation = state.layout[pageIndex].annotations[annotationIndex];
+  const overlay = event.currentTarget.closest('.page-overlay');
   const aspect = annotation.h / annotation.w;
   const startX = event.clientX;
   const startY = event.clientY;
@@ -520,30 +767,33 @@ function startResize(event, pageIndex, annotationIndex, scale) {
   function onMove(moveEvent) {
     const dx = (moveEvent.clientX - startX) / scale;
     const dy = (moveEvent.clientY - startY) / scale;
-    const delta = (Math.abs(dx) + Math.abs(dy)) / 2;
+    const delta = (Math.abs(dx) + Math.abs(dy)) / 2 * Math.sign(dx + dy || 1);
     annotation.w = Math.max(12, originW + delta);
     annotation.h = annotation.w * aspect;
-    renderAll();
+    const el = overlay && overlay.querySelector(`[data-annotation="${annotationIndex}"]`);
+    if (el) {
+      el.style.width = `${annotation.w * scale}px`;
+      el.style.height = `${annotation.h * scale}px`;
+    }
   }
 
   function onUp() {
     document.removeEventListener('mousemove', onMove);
     document.removeEventListener('mouseup', onUp);
-    renderAll();
+    refreshOverlay(pageIndex);
   }
 
   document.addEventListener('mousemove', onMove);
   document.addEventListener('mouseup', onUp);
 }
 
-function selectAnnotation(pageIndex, annotationIndex) {
-  state.selectedAnnotation = { page: pageIndex, index: annotationIndex };
-  renderAll();
-}
-
 function handlePlacementClick(event, pageIndex, scale) {
   event.preventDefault();
-  if (state.tool === 'select' || state.tool === 'redact') return;
+  if (state.tool === 'select') {
+    clearSelection();
+    return;
+  }
+  if (state.tool === 'redact') return;
   if (state.tool === 'image' && !state.pendingImage) {
     showToast('Scegli prima un\'immagine cliccando su "Immagine"', true);
     return;
@@ -557,17 +807,9 @@ function handlePlacementClick(event, pageIndex, scale) {
     openTextModal({
       onConfirm(text, size, color, bold) {
         if (!text) return;
-        state.layout[pageIndex].annotations.push({
-          kind: 'text',
-          text,
-          x,
-          y,
-          size,
-          color,
-          bold,
-        });
+        state.layout[pageIndex].annotations.push({ kind: 'text', text, x, y, size, color, bold });
         setTool('select');
-        renderAll();
+        refreshOverlay(pageIndex);
       },
     });
   } else if (state.tool === 'image') {
@@ -576,17 +818,10 @@ function handlePlacementClick(event, pageIndex, scale) {
     const naturalW = (meta.width * 72) / 96;
     const w = Math.min(naturalW, maxW);
     const h = w * (meta.height / meta.width);
-    state.layout[pageIndex].annotations.push({
-      kind: 'image',
-      x,
-      y,
-      w,
-      h,
-      image: meta.dataUrl,
-    });
+    state.layout[pageIndex].annotations.push({ kind: 'image', x, y, w, h, image: meta.dataUrl });
     state.pendingImage = null;
     setTool('select');
-    renderAll();
+    refreshOverlay(pageIndex);
   } else if (state.tool === 'signature') {
     if (!state.pendingSignature) {
       openSignatureModal();
@@ -595,19 +830,16 @@ function handlePlacementClick(event, pageIndex, scale) {
     const w = 160;
     const h = w * (state.pendingSignature.height / state.pendingSignature.width);
     state.layout[pageIndex].annotations.push({
-      kind: 'image',
-      x,
-      y,
-      w,
-      h,
-      image: state.pendingSignature.dataUrl,
+      kind: 'image', x, y, w, h, image: state.pendingSignature.dataUrl,
     });
     state.pendingSignature = null;
     setTool('select');
-    renderAll();
+    refreshOverlay(pageIndex);
     showToast('Firma inserita: trascinala e ridimensionala come serve');
   }
 }
+
+/* ---------- Testo ---------- */
 
 function openTextModal(options) {
   const modal = els.textModal;
@@ -658,6 +890,8 @@ function openTextModal(options) {
   els.textCancel.addEventListener('click', onCancel);
 }
 
+/* ---------- Pagine: duplica, ruota, elimina ---------- */
+
 function duplicateEntry(index) {
   const entry = state.layout[index];
   if (!entry) return;
@@ -667,31 +901,57 @@ function duplicateEntry(index) {
     rot: entry.rot,
     annotations: [],
   });
+  state.selectedAnnotation = null;
   renderAll();
-  setStatus(`${state.layout.length} pagine · ${state.files.length} file`);
+  updateStatusCount();
+}
+
+let measureCtx = null;
+
+function measureAnnotationText(annotation) {
+  const lines = String(annotation.text).split(/\r?\n/);
+  let width = 0;
+  try {
+    if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+    if (measureCtx && typeof measureCtx.measureText === 'function') {
+      measureCtx.font = `${annotation.bold ? 700 : 400} ${annotation.size}px Helvetica, Arial, sans-serif`;
+      width = Math.max(...lines.map((line) => measureCtx.measureText(line).width));
+    }
+  } catch (err) {
+    width = 0;
+  }
+  if (!Number.isFinite(width) || width <= 0) {
+    width = Math.max(...lines.map((line) => line.length), 1) * annotation.size * 0.55;
+  }
+  return { w: width, h: lines.length * annotation.size * 1.25 };
 }
 
 function rotateEntry(index) {
   const entry = state.layout[index];
+  if (!entry) return;
   getDisplaySize(entry).then((oldDims) => {
     const from = normalizeAngle(entry.rot);
     const to = (from + 90) % 360;
     const delta = (to - from + 360) % 360;
     entry.rot = to;
     entry.annotations = entry.annotations.map((annotation) => transformBox(annotation, oldDims, delta));
+    state.selectedAnnotation = null;
     renderAll();
   });
 }
 
+// Sposta un elemento quando la pagina ruota in senso orario (delta gradi).
+// oldDims = dimensioni della pagina PRIMA della rotazione (larghezza e altezza).
 function transformBox(annotation, oldDims, delta) {
-  const { A, B } = oldDims;
+  const A = oldDims.width;
+  const B = oldDims.height;
   let w = annotation.w;
   let h = annotation.h;
   const isText = annotation.kind === 'text';
   if (isText) {
-    const lines = annotation.text.split(/\r?\n/);
-    w = Math.max(...lines.map((line) => line.length), 1) * annotation.size * 0.55;
-    h = lines.length * annotation.size * 1.25;
+    const m = measureAnnotationText(annotation);
+    w = m.w;
+    h = m.h;
   }
   const { x, y } = annotation;
   let box;
@@ -702,7 +962,7 @@ function transformBox(annotation, oldDims, delta) {
   } else {
     box = { x: y, y: A - x - w, w: h, h: w };
   }
-  const result = { ...annotation, x: box.x, y: box.y };
+  const result = { ...annotation, x: Math.max(0, box.x), y: Math.max(0, box.y) };
   if (!isText) {
     result.w = box.w;
     result.h = box.h;
@@ -712,14 +972,12 @@ function transformBox(annotation, oldDims, delta) {
 
 function deleteEntry(index) {
   state.layout.splice(index, 1);
-  if (state.selectedAnnotation && state.selectedAnnotation.page === index) {
-    state.selectedAnnotation = null;
-  }
+  state.selectedAnnotation = null;
   if (state.layout.length === 0) {
     resetWorkspace();
   }
   renderAll();
-  setStatus(`${state.layout.length} pagine · ${state.files.length} file`);
+  updateStatusCount();
 }
 
 function resetWorkspace() {
@@ -730,6 +988,8 @@ function resetWorkspace() {
   state.pendingImage = null;
   els.dropzone.hidden = false;
   els.pagesGrid.hidden = true;
+  els.docGroup.hidden = true;
+  els.zoomGroup.hidden = true;
   setStatus('');
 }
 
@@ -742,15 +1002,77 @@ function setTool(tool) {
     openSignatureModal();
   }
   updateToolUi();
-  renderAll();
 }
 
-async function renderAll() {
-  const grid = els.pagesGrid;
-  grid.innerHTML = '';
-  const cards = await Promise.all(state.layout.map((entry, index) => renderPageCard(entry, index)));
-  cards.forEach((card) => grid.appendChild(card));
-  updateToolUi();
+/* ---------- Esportazione ---------- */
+
+function buildSpec(indices) {
+  const remap = new Map(indices.map((layoutIndex, i) => [layoutIndex, i]));
+  const spec = {
+    pages: indices.map((layoutIndex) => {
+      const entry = state.layout[layoutIndex];
+      return { file: entry.file, page: entry.page, rotation: normalizeAngle(entry.rot) };
+    }),
+    annotations: [],
+  };
+  indices.forEach((layoutIndex) => {
+    state.layout[layoutIndex].annotations.forEach((annotation) => {
+      spec.annotations.push({ ...annotation, page: remap.get(layoutIndex) });
+    });
+  });
+  if (state.pageNumbers) spec.pageNumbers = { ...state.pageNumbers };
+  if (state.watermark) {
+    spec.watermark = {
+      text: state.watermark.text,
+      size: state.watermark.size,
+      opacity: state.watermark.opacity,
+      angle: state.watermark.angle,
+      color: state.watermark.color,
+    };
+  }
+  return spec;
+}
+
+// Oscuramento reale: la pagina viene resa come immagine con le caselle nere
+// impresse. Nel file finale il testo sotto le caselle non esiste più.
+async function flattenPage(entry) {
+  const pdfPage = await state.files[entry.file].pdfDoc.getPage(entry.page + 1);
+  const rotation = normalizeAngle(entry.rot);
+  const base = pdfPage.getViewport({ scale: 1, rotation });
+  const scale = Math.min(3, 4500 / Math.max(base.width, base.height));
+  const viewport = pdfPage.getViewport({ scale, rotation });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(viewport.width);
+  canvas.height = Math.round(viewport.height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await pdfPage.render({ canvasContext: ctx, viewport }).promise;
+  ctx.fillStyle = '#000000';
+  entry.annotations.filter((a) => a.kind === 'redact').forEach((a) => {
+    ctx.fillRect(
+      Math.floor(a.x * scale),
+      Math.floor(a.y * scale),
+      Math.ceil(a.w * scale) + 1,
+      Math.ceil(a.h * scale) + 1
+    );
+  });
+  return { image: canvas.toDataURL('image/png'), width: base.width, height: base.height };
+}
+
+async function generatePdfBytes(indices) {
+  const spec = buildSpec(indices);
+  for (let i = 0; i < indices.length; i += 1) {
+    const entry = state.layout[indices[i]];
+    if (entry.annotations.some((a) => a.kind === 'redact')) {
+      spec.pages[i].flatten = await flattenPage(entry);
+    }
+  }
+  return window.PDFMakerCore.buildPdf(
+    window.PDFLib,
+    spec,
+    state.files.map((file) => file.bytes)
+  );
 }
 
 async function exportPdf() {
@@ -765,56 +1087,14 @@ async function exportPdf() {
   setStatus('Generazione del PDF…');
 
   try {
-    const spec = {
-      pages: state.layout.map((entry) => ({
-        file: entry.file,
-        page: entry.page,
-        rotation: normalizeAngle(entry.rot),
-      })),
-      annotations: [],
-    };
-    state.layout.forEach((entry, pageIndex) => {
-      entry.annotations.forEach((annotation) => {
-        spec.annotations.push({ ...annotation, page: pageIndex });
-      });
-    });
-
-    let blob = null;
-    try {
-      const formData = new FormData();
-      state.files.forEach((file) => {
-        formData.append('files', new Blob([file.bytes], { type: 'application/pdf' }), file.name);
-      });
-      formData.append('spec', JSON.stringify(spec));
-
-      const response = await fetch('/api/export', { method: 'POST', body: formData });
-      if (response.ok && (response.headers.get('content-type') || '').includes('application/pdf')) {
-        blob = await response.blob();
-      }
-    } catch (err) {
-      console.warn('Backend non disponibile, generazione locale in corso…');
-    }
-
-    if (!blob) {
-      const bytes = await window.PDFMakerCore.buildPdf(
-        window.PDFLib,
-        spec,
-        state.files.map((file) => file.bytes)
-      );
-      blob = new Blob([bytes], { type: 'application/pdf' });
-    }
-
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'pdfmaker.pdf';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-
+    // L'elaborazione avviene sempre nel browser: i PDF non vengono inviati a nessun server.
+    const bytes = await generatePdfBytes(state.layout.map((_, i) => i));
+    downloadBlob(new Blob([bytes], { type: 'application/pdf' }), suggestedFilename());
     setStatus('PDF generato');
-    showToast('PDF pronto, download avviato');
+    const flattened = state.layout.filter((e) => e.annotations.some((a) => a.kind === 'redact')).length;
+    showToast(flattened > 0
+      ? `PDF pronto. ${flattened} pagina/e oscurata/e sono ora immagini: il testo coperto è stato eliminato`
+      : 'PDF pronto, download avviato');
   } catch (err) {
     console.error(err);
     showToast(err.message || 'Esportazione non riuscita', true);
@@ -825,11 +1105,153 @@ async function exportPdf() {
   }
 }
 
-document.querySelectorAll('.btn.tool').forEach((btn) => {
-  btn.addEventListener('click', () => setTool(btn.dataset.tool));
-});
+/* ---------- Dividi ---------- */
 
-els.addPdfBtn.addEventListener('click', () => els.pdfInput.click());
+function openModal(modal) {
+  modal.hidden = false;
+}
+
+function closeModal(modal) {
+  modal.hidden = true;
+}
+
+function updateSplitUi() {
+  const ranges = els.splitMode.value === 'ranges';
+  els.splitEvery.closest('label').hidden = ranges;
+  els.splitRanges.closest('label').hidden = !ranges;
+}
+
+function openSplitModal() {
+  if (state.layout.length === 0) return;
+  els.splitInfo.textContent = `Il documento ha ${state.layout.length} pagine (nell'ordine attuale, con le modifiche fatte).`;
+  els.splitEvery.max = String(state.layout.length);
+  updateSplitUi();
+  openModal(els.splitModal);
+}
+
+async function runSplit() {
+  const total = state.layout.length;
+  let groups;
+  try {
+    groups = els.splitMode.value === 'ranges'
+      ? window.PDFMakerZip.parseRanges(els.splitRanges.value, total)
+      : window.PDFMakerZip.chunkEvery(els.splitEvery.value, total);
+  } catch (err) {
+    showToast(err.message, true);
+    return;
+  }
+  if (groups.length > 200) {
+    showToast('Troppi file: scegli un numero di pagine più alto', true);
+    return;
+  }
+
+  closeModal(els.splitModal);
+  if (state.busy) return;
+  state.busy = true;
+  els.exportBtn.disabled = true;
+  try {
+    const digits = String(groups.length).length;
+    const files = [];
+    for (let i = 0; i < groups.length; i += 1) {
+      setStatus(`Creo la parte ${i + 1} di ${groups.length}…`);
+      const bytes = await generatePdfBytes(groups[i]);
+      const name = `${baseName()}-parte-${String(i + 1).padStart(digits, '0')}.pdf`;
+      files.push({ name, data: bytes });
+    }
+    if (files.length === 1) {
+      downloadBlob(new Blob([files[0].data], { type: 'application/pdf' }), files[0].name);
+    } else {
+      const zip = window.PDFMakerZip.createZip(files);
+      downloadBlob(new Blob([zip], { type: 'application/zip' }), `${baseName()}-parti.zip`);
+    }
+    setStatus('Divisione completata');
+    showToast(`Creati ${files.length} PDF${files.length > 1 ? ' (in un archivio ZIP)' : ''}`);
+  } catch (err) {
+    console.error(err);
+    showToast(err.message || 'Divisione non riuscita', true);
+    setStatus('');
+  } finally {
+    state.busy = false;
+    els.exportBtn.disabled = false;
+  }
+}
+
+/* ---------- Numeri di pagina e filigrana ---------- */
+
+function openNumModal() {
+  if (state.layout.length === 0) return;
+  const cfg = state.pageNumbers;
+  if (cfg) {
+    els.numPosition.value = cfg.position;
+    els.numFormat.value = cfg.format;
+    els.numStart.value = String(cfg.start);
+    els.numSize.value = String(cfg.size);
+  }
+  els.numRemove.hidden = !cfg;
+  openModal(els.numModal);
+}
+
+function applyNumModal() {
+  state.pageNumbers = {
+    position: els.numPosition.value,
+    format: els.numFormat.value,
+    start: Math.round(Number(els.numStart.value)) || 1,
+    size: Math.min(48, Math.max(6, Number(els.numSize.value) || 10)),
+    margin: 28,
+    color: '#333333',
+  };
+  closeModal(els.numModal);
+  renderAll();
+  showToast('Numeri di pagina attivi: compariranno nel PDF scaricato');
+}
+
+function removeNumbers() {
+  state.pageNumbers = null;
+  closeModal(els.numModal);
+  renderAll();
+}
+
+function openWmModal() {
+  if (state.layout.length === 0) return;
+  const cfg = state.watermark;
+  if (cfg) {
+    els.wmText.value = cfg.text;
+    els.wmSize.value = String(cfg.size);
+    els.wmOpacity.value = String(cfg.opacity);
+    els.wmColor.value = cfg.color;
+    els.wmAngle.value = String(cfg.angle);
+  }
+  els.wmRemove.hidden = !cfg;
+  openModal(els.wmModal);
+  els.wmText.focus();
+}
+
+function applyWmModal() {
+  const text = els.wmText.value.trim();
+  if (!text) {
+    showToast('Scrivi il testo della filigrana', true);
+    els.wmText.focus();
+    return;
+  }
+  state.watermark = {
+    text,
+    size: Math.min(300, Math.max(8, Number(els.wmSize.value) || 60)),
+    opacity: Number(els.wmOpacity.value) || 0.2,
+    color: els.wmColor.value,
+    angle: Number(els.wmAngle.value) || 0,
+  };
+  closeModal(els.wmModal);
+  renderAll();
+  showToast('Filigrana attiva: comparirà nel PDF scaricato');
+}
+
+function removeWatermark() {
+  state.watermark = null;
+  closeModal(els.wmModal);
+  renderAll();
+}
+
+/* ---------- Zoom ---------- */
 
 function setZoom(next) {
   const previous = state.zoom;
@@ -839,6 +1261,8 @@ function setZoom(next) {
   saveZoom();
   if (state.files.length > 0) renderAll();
 }
+
+/* ---------- Firma ---------- */
 
 function openSignatureModal() {
   const modal = els.sigModal;
@@ -935,6 +1359,13 @@ function openSignatureModal() {
   els.sigConfirm.addEventListener('click', onConfirm);
 }
 
+/* ---------- Collegamenti agli eventi ---------- */
+
+document.querySelectorAll('.btn.tool').forEach((btn) => {
+  btn.addEventListener('click', () => setTool(btn.dataset.tool));
+});
+
+els.addPdfBtn.addEventListener('click', () => els.pdfInput.click());
 els.zoomInBtn.addEventListener('click', () => setZoom(state.zoom * ZOOM_STEP));
 els.zoomOutBtn.addEventListener('click', () => setZoom(state.zoom / ZOOM_STEP));
 els.zoomResetBtn.addEventListener('click', () => setZoom(1));
@@ -944,7 +1375,7 @@ els.zoomFitBtn.addEventListener('click', () => {
   const reference = state.layout[0] && state.files[state.layout[0].file];
   if (!reference) return;
   reference.pdfDoc.getPage(state.layout[0].page + 1).then((pdfPage) => {
-    const display = pdfPage.getViewport({ scale: 1, rotation: normalizeAngle(pdfPage.rotate) });
+    const display = pdfPage.getViewport({ scale: 1, rotation: normalizeAngle(state.layout[0].rot) });
     const fit = available / ((display.width / 700) * THUMB_BASE_WIDTH);
     setZoom(fit);
   }).catch((err) => console.error(err));
@@ -958,42 +1389,79 @@ els.imageInput.addEventListener('change', async () => {
   const file = els.imageInput.files[0];
   els.imageInput.value = '';
   if (!file) return;
-  if (!['image/png', 'image/jpeg'].includes(file.type)) {
-    showToast('Formato immagine non supportato (usa PNG o JPEG)', true);
-    return;
+  try {
+    const meta = await readImageFile(file);
+    state.pendingImage = meta;
+    showToast('Ora clicca su una pagina per inserire l\'immagine');
+  } catch (err) {
+    showToast(err.message, true);
+    setTool('select');
   }
-  const dataUrl = await new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.readAsDataURL(file);
-  });
-  const meta = await new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
-    img.src = dataUrl;
-  });
-  state.pendingImage = { dataUrl, ...meta };
-  showToast('Ora clicca su una pagina per inserire l\'immagine');
 });
 
 els.exportBtn.addEventListener('click', exportPdf);
+els.splitBtn.addEventListener('click', openSplitModal);
+els.splitMode.addEventListener('change', updateSplitUi);
+els.splitCancel.addEventListener('click', () => closeModal(els.splitModal));
+els.splitConfirm.addEventListener('click', runSplit);
+els.numBtn.addEventListener('click', openNumModal);
+els.numCancel.addEventListener('click', () => closeModal(els.numModal));
+els.numConfirm.addEventListener('click', applyNumModal);
+els.numRemove.addEventListener('click', removeNumbers);
+els.wmBtn.addEventListener('click', openWmModal);
+els.wmCancel.addEventListener('click', () => closeModal(els.wmModal));
+els.wmConfirm.addEventListener('click', applyWmModal);
+els.wmRemove.addEventListener('click', removeWatermark);
+
+function logDiagnostic(message) {
+  const panel = byId('diagnostics');
+  if (!panel) return;
+  panel.hidden = false;
+  const line = document.createElement('div');
+  line.className = 'diag-line';
+  line.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+  panel.appendChild(line);
+  while (panel.children.length > 8) {
+    panel.removeChild(panel.firstChild);
+  }
+}
+
+window.addEventListener('error', (event) => {
+  logDiagnostic(`Errore: ${event.message}`);
+});
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event.reason && (event.reason.message || String(event.reason));
+  logDiagnostic(`Errore asincrono: ${reason}`);
+});
+
+function anyModalOpen() {
+  return Array.from(document.querySelectorAll('.modal-backdrop')).some((m) => !m.hidden);
+}
 
 window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    const open = Array.from(document.querySelectorAll('.modal-backdrop')).filter((m) => !m.hidden);
+    if (open.length > 0) {
+      open.forEach((m) => { m.hidden = true; });
+    } else {
+      setTool('select');
+    }
+    return;
+  }
   if (event.key !== 'Delete' && event.key !== 'Backspace') return;
   const target = event.target;
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
     || target.tagName === 'SELECT' || target.isContentEditable)) return;
-  if (!state.selectedAnnotation) return;
+  if (!state.selectedAnnotation || anyModalOpen()) return;
   const { page, index } = state.selectedAnnotation;
   const annotations = state.layout[page] && state.layout[page].annotations;
   if (!annotations || !annotations[index]) return;
   annotations.splice(index, 1);
   state.selectedAnnotation = null;
-  renderAll();
+  refreshOverlay(page);
   showToast('Elemento eliminato');
   event.preventDefault();
 });
-
 
 ['dragover', 'dragenter'].forEach((type) => {
   window.addEventListener(type, (event) => {
@@ -1007,26 +1475,9 @@ window.addEventListener('keydown', (event) => {
   window.addEventListener(type, (event) => {
     event.preventDefault();
     els.dropzone.classList.remove('dragover');
-    if (type === 'drop' && event.dataTransfer && event.dataTransfer.files.length > 0) {
+    if (type === 'drop' && event.dataTransfer && event.dataTransfer.files
+      && event.dataTransfer.files.length > 0) {
       handlePdfFiles(event.dataTransfer.files);
     }
   });
-});
-
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') {
-    if (!els.textModal.hidden) {
-      els.textModal.hidden = true;
-    } else {
-      setTool('select');
-    }
-  }
-  if ((event.key === 'Delete' || event.key === 'Backspace') && state.selectedAnnotation
-    && document.activeElement.tagName !== 'TEXTAREA'
-    && document.activeElement.tagName !== 'INPUT') {
-    const { page, index } = state.selectedAnnotation;
-    state.layout[page].annotations.splice(index, 1);
-    state.selectedAnnotation = null;
-    renderAll();
-  }
 });
