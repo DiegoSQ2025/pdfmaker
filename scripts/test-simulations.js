@@ -136,15 +136,27 @@ async function regressionValidFlow(sampleBytes) {
   [[sampleBytes, 'documenti/rapporto.pdf'], [sampleBytes, 'documenti/allegato.pdf']],
   {
     pages: [
-      { file: 1, page: 0, rotation: 0 },
+      { file: 1, page: 0, rotation: 0, flatten: { image: PNG_1X1, width: 595, height: 842 } },
       { file: 0, page: 0, rotation: 90 },
       { file: 0, page: 0, rotation: 180 },
     ],
     annotations: [
-      { kind: 'text', page: 0, x: 50.5, y: 30.25, size: 18, color: '#db1b26', bold: true, text: 'Validazione sicurezza\nCittà à è ò' },
+      { kind: 'text', page: 0, x: 50.5, y: 30.25, size: 18, color: '#db1b26', bold: true, text: 'Validazione sicurezza\nCittà à è ò € 100' },
       { kind: 'image', page: 1, x: 100, y: 100, w: 80.5, h: 60.25, image: PNG_1X1 },
-      { kind: 'redact', page: 2, x: 40.25, y: 60.5, w: 200.75, h: 50.5 },
+      { kind: 'redact', page: 0, x: 40.25, y: 60.5, w: 200.75, h: 50.5 },
     ],
+  });
+}
+
+async function redactWithoutFlattenIsRejected(sampleBytes) {
+  console.log('\nSIMULAZIONE 5 — oscuramento senza pagina appiattita');
+  await exportRequest(async (response) => {
+    check('oscuramento "finto" rifiutato (400)', response.status === 400, `stato ${response.status}`);
+  },
+  [[sampleBytes, 'a.pdf']],
+  {
+    pages: [{ file: 0, page: 0, rotation: 0 }],
+    annotations: [{ kind: 'redact', page: 0, x: 10, y: 10, w: 100, h: 20 }],
   });
 }
 
@@ -156,6 +168,7 @@ async function main() {
   await simulationCorruptedPdf();
   await simulationHeaders();
   await regressionValidFlow(sampleBytes);
+  await redactWithoutFlattenIsRejected(sampleBytes);
 
   const health = await fetch(`${BASE}/api/health`);
   check('server ancora vivo dopo tutti gli attacchi', health.ok);

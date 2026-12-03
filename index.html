@@ -3,9 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'" />
   <title>PDFMaker — Editor PDF</title>
-  <link rel="stylesheet" href="css/style.css?v=smallsig" />
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="css/style.css?v=2" />
 </head>
 <body>
   <header class="toolbar">
@@ -15,15 +16,21 @@
     </div>
 
     <div class="toolbar-group">
-      <button id="addPdfBtn" class="btn" title="Aggiungi file PDF">+ Aggiungi PDF</button>
+      <button id="addPdfBtn" class="btn" title="Aggiungi file PDF o immagini (le immagini diventano pagine)">+ Aggiungi file</button>
     </div>
 
     <div class="toolbar-group tools" role="toolbar" aria-label="Strumenti">
       <button class="btn tool active" data-tool="select" title="Sposta elementi">Sposta</button>
       <button class="btn tool" data-tool="text" title="Aggiungi testo">Testo</button>
       <button class="btn tool" data-tool="image" title="Aggiungi immagine">Immagine</button>
-      <button class="btn tool" data-tool="redact" title="Oscura con casella nera (ispirato a Smallpdf)">Oscura</button>
+      <button class="btn tool" data-tool="redact" title="Oscura: il testo coperto viene eliminato dal PDF finale">Oscura</button>
       <button class="btn tool" data-tool="signature" title="Firma a mano libera">Firma</button>
+    </div>
+
+    <div class="toolbar-group" id="docGroup" role="group" aria-label="Documento" hidden>
+      <button id="splitBtn" class="btn" title="Dividi il PDF in più file (ZIP)">Dividi</button>
+      <button id="numBtn" class="btn" title="Numera le pagine">N° pagina</button>
+      <button id="wmBtn" class="btn" title="Aggiungi una filigrana di testo">Filigrana</button>
     </div>
 
     <div class="toolbar-group zoom-group" role="group" aria-label="Zoom" id="zoomGroup" hidden>
@@ -41,8 +48,8 @@
     </div>
   </header>
 
-  <input type="file" id="pdfInput" accept="application/pdf,.pdf" multiple hidden />
-  <input type="file" id="imageInput" accept="image/png,image/jpeg" hidden />
+  <input type="file" id="pdfInput" accept="application/pdf,.pdf,image/*" multiple hidden />
+  <input type="file" id="imageInput" accept="image/*" hidden />
 
   <main id="workspace">
     <div id="dropzone" class="dropzone">
@@ -51,7 +58,7 @@
         <h1>Trascina qui i tuoi PDF</h1>
         <p>oppure</p>
         <button id="dropzoneBtn" class="btn primary">Scegli i file</button>
-        <p class="hint">Puoi unire più file, riordinare, ruotare, eliminare pagine<br />e aggiungere testo e immagini.</p>
+        <p class="hint">Unisci, dividi, riordina, ruota ed elimina pagine, aggiungi testo, immagini, firma,<br />numeri di pagina e filigrana. Anche le immagini diventano pagine.<br />Tutto avviene nel tuo browser: i file non vengono inviati a nessun server.</p>
       </div>
     </div>
     <div id="pagesGrid" class="pages-grid" hidden></div>
@@ -98,22 +105,119 @@
       </div>
     </div>
   </div>
+
+  <div id="splitModal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <h2>Dividi il PDF</h2>
+      <p id="splitInfo" class="modal-note"></p>
+      <div class="modal-grid">
+        <label>Come dividere
+          <select id="splitMode">
+            <option value="every">Ogni N pagine</option>
+            <option value="ranges">Per intervalli</option>
+          </select>
+        </label>
+        <label>Pagine per file
+          <input type="number" id="splitEvery" min="1" value="1" />
+        </label>
+        <label hidden>Intervalli, uno per file
+          <input type="text" id="splitRanges" placeholder="1-3, 4, 5-9" />
+        </label>
+      </div>
+      <p class="modal-note">Ottieni un archivio ZIP con un PDF per ogni parte.</p>
+      <div class="modal-actions">
+        <button id="splitCancel" class="btn">Annulla</button>
+        <button id="splitConfirm" class="btn primary">Dividi</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="numModal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <h2>Numeri di pagina</h2>
+      <div class="modal-grid">
+        <label>Posizione
+          <select id="numPosition">
+            <option value="bottom-center">In basso al centro</option>
+            <option value="bottom-right">In basso a destra</option>
+            <option value="bottom-left">In basso a sinistra</option>
+            <option value="top-center">In alto al centro</option>
+            <option value="top-right">In alto a destra</option>
+            <option value="top-left">In alto a sinistra</option>
+          </select>
+        </label>
+        <label>Formato
+          <select id="numFormat">
+            <option value="{n}">1</option>
+            <option value="Pagina {n}">Pagina 1</option>
+            <option value="{n} / {N}">1 / 10</option>
+            <option value="Pagina {n} di {N}">Pagina 1 di 10</option>
+          </select>
+        </label>
+        <label>Inizia da
+          <input type="number" id="numStart" min="0" max="9999" value="1" />
+        </label>
+        <label>Dimensione
+          <input type="number" id="numSize" min="6" max="48" value="10" />
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button id="numRemove" class="btn danger" hidden>Rimuovi</button>
+        <button id="numCancel" class="btn">Annulla</button>
+        <button id="numConfirm" class="btn primary">Applica</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="wmModal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <h2>Filigrana</h2>
+      <div class="modal-grid">
+        <label class="wide">Testo
+          <input type="text" id="wmText" maxlength="60" value="RISERVATO" />
+        </label>
+        <label>Dimensione
+          <input type="number" id="wmSize" min="8" max="300" value="60" />
+        </label>
+        <label>Intensità
+          <select id="wmOpacity">
+            <option value="0.1">Leggera</option>
+            <option value="0.2" selected>Media</option>
+            <option value="0.35">Marcata</option>
+          </select>
+        </label>
+        <label>Colore
+          <select id="wmColor">
+            <option value="#888888">Grigio</option>
+            <option value="#db1b26">Rosso</option>
+            <option value="#1a38bf">Blu</option>
+            <option value="#111111">Nero</option>
+          </select>
+        </label>
+        <label>Orientamento
+          <select id="wmAngle">
+            <option value="45">Diagonale</option>
+            <option value="0">Orizzontale</option>
+          </select>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button id="wmRemove" class="btn danger" hidden>Rimuovi</button>
+        <button id="wmCancel" class="btn">Annulla</button>
+        <button id="wmConfirm" class="btn primary">Applica</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" hidden></div>
   <div id="diagnostics" hidden></div>
-
-  <script src="vendor/pdf.min.js?v=smallsig"></script>
-  <script src="vendor/pdf-lib.min.js?v=smallsig"></script>
-  <script src="shared/export-core.js?v=smallsig"></script>
-  <script src="js/app.js?v=smallsig"></script>
-  <script>
-    window.addEventListener('DOMContentLoaded', function () {
-      if (typeof pdfjsLib === 'undefined' || typeof PDFLib === 'undefined') {
-        var banner = document.getElementById('fatalBanner');
-        banner.hidden = false;
-        banner.textContent = 'Errore di caricamento delle librerie PDF. Ricarica la pagina (Ctrl+F5); se persiste, controlla che la rete non blocchi il sito.';
-      }
-    });
-  </script>
   <div id="fatalBanner" class="fatal-banner" hidden></div>
+
+  <script src="js/boot.js?v=2"></script>
+  <script src="vendor/pdf.min.js?v=2"></script>
+  <script src="vendor/pdf-lib.min.js?v=2"></script>
+  <script src="shared/export-core.js?v=2"></script>
+  <script src="shared/zip.js?v=2"></script>
+  <script src="js/app.js?v=2"></script>
 </body>
 </html>

@@ -1,11 +1,13 @@
 {
   "name": "pdfmaker",
   "version": "1.0.0",
-  "description": "Web app per unire, dividere, ruotare, riordinare pagine PDF e aggiungere testo e immagini",
+  "description": "Web app per unire, dividere, ruotare, riordinare pagine PDF; aggiungere testo, immagini, firma, numeri di pagina e filigrana",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "test": "node scripts/test-dom.js && node scripts/test-regressions.js",
+    "test:regressioni": "node scripts/test-regressions.js"
   },
   "engines": {
     "node": ">=18"
